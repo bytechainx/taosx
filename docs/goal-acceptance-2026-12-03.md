@@ -68,4 +68,16 @@
 
 `docs/标准.md` §5 四门禁 + 覆盖声明、`specs/01-overview.md` 成功标准四条、测试分层边界在 `main` @ `eecf6e0` 上全部核对通过，离线口径验收**通过**。
 
-本记录是验收登记，不是合入批准；合入仍走本仓 PR review 流程。live 复验、规格根版本观察回写与 `H″` 锚之后的 scoped 延续裁定均不在本记录范围。
+本记录是验收登记，不是合入批准；合入仍走本仓 PR review 流程。规格根版本观察回写与 `H″` 锚之后的 scoped 延续裁定均不在本记录范围。
+
+## 8 补充实测：live 复跑（2026-12-03）
+
+§5 登记的「live 复查期限 2026-12」项已于本日复跑，结果如下。运行基线为 `main` @ `8d0456d`（代码与验收基线 `eecf6e0` 相同，仅多本验收记录文档）。凭据按 `docs/code-standards/dev-rules.md` §十一 从工作区根 `.config/` 注入，未回显取值。
+
+| 命令 | env | 结果 |
+| --- | --- | --- |
+| `cargo test --test live_taos -- --ignored --test-threads=1` | `.config/taosx.env`（NativeWs / 原生 6030） | `live_taos_native_ws_roundtrip`、`live_taos_rest_roundtrip` 各 ok，2 passed / 0 failed |
+| `cargo test --test live_taos -- --ignored --test-threads=1` | `.config/taosx-rest.env`（REST / taosAdapter 6041） | 同上 2 项 ok，2 passed / 0 failed |
+| `cargo test --test e2e_taos -- --ignored --test-threads=1` | `.config/taosx.env` | `e2e_taos_all_public_api` ok，1 passed / 0 failed |
+
+边界不变：live 复跑证明当前 `main` 对本机 TDengine 的连通与公开面往返可用；它**不**构成集群 / 生产级 live 资格裁定——`live_taos` 用例的「期限复查」判定权仍属 `g0-trust-runner`，仓库级 `production_decision=NO-GO` 与 `H″` scoped RELEASED 边界原样保留。
