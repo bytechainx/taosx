@@ -3,8 +3,9 @@
 //! 自 `client.rs` 拆出（生产段超 800 行的拆分）；公共路径由门面的 `pub use` 保持不变。
 
 use crate::config::TsPrecision;
-use crate::error::TaosError;
+use crate::error::{TaosError, TaosResult};
 use crate::metrics::TaosMetricsSnapshot;
+use crate::point::TaosPoint;
 
 /// REST 执行结果（精简）。
 #[derive(Debug, Clone)]
@@ -117,4 +118,55 @@ impl From<BatchWritePartialError> for TaosError {
         let message = value.to_string();
         value.source.with_message(message)
     }
+}
+
+/// 单表区间批量读请求。
+///
+/// 语义与 [`crate::TaosPool::query_series`] 的单次调用一致：`start_ns` / `end_ns`
+/// 为纳秒闭区间，表不存在返回空集。批量入口只改变调度方式（多请求合并下发、
+/// 由池 `max_in_flight` 统一限流），不改变单请求的读语义。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SeriesQuery {
+    /// 目标表名（稳定表名或子表名，走标识符白名单校验）。
+    pub table: String,
+    /// 区间起点（纳秒，闭区间）。
+    pub start_ns: i64,
+    /// 区间终点（纳秒，闭区间）。
+    pub end_ns: i64,
+}
+
+impl SeriesQuery {
+    /// 构造单表区间读请求。
+    #[must_use]
+    pub fn new(table: impl Into<String>, start_ns: i64, end_ns: i64) -> Self {
+        Self {
+            table: table.into(),
+            start_ns,
+            end_ns,
+        }
+    }
+}
+
+/// 批量读的单项结果。
+///
+/// 与请求顺序一一对应：`table` 回显请求表名，`result` 承载该表的独立成败——
+/// 单表失败不拖垮同批其他表（对齐「批量读按项隔离」语义）。
+#[derive(Debug)]
+pub struct SeriesQueryOutcome {
+    /// 请求表名回显。
+    pub table: String,
+    /// 该表的查询结果（`Ok` 为按 `ts` 升序的技术行）。
+    pub result: TaosResult<Vec<TaosPoint>>,
+}
+
+/// 超级表批量读的单个子表分组。
+///
+/// `table` 为 `TBNAME` 返回的子表名；`points` 为该子表在查询区间内按 `ts`
+/// 升序的技术行。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StableSeriesGroup {
+    /// 子表名（`TBNAME`）。
+    pub table: String,
+    /// 该子表的技术行（`ts` 升序）。
+    pub points: Vec<TaosPoint>,
 }

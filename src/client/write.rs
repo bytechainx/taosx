@@ -3,12 +3,16 @@
 //! 自 `client.rs` 拆出（生产段超 800 行的拆分）；`impl TaosPool` 按职责分块，
 //! 公共 API 与路径均不变。
 
+use std::collections::BTreeMap;
+
 use crate::error::{TaosError, TaosResult};
 use crate::point::TaosPoint;
 
 use super::response::parse_ts_cell;
 use super::sql::{build_insert_sql_chunks_with_limits, validate_stable_ident};
-use super::types::{BatchWritePartialError, BatchWriteReport};
+use super::types::{
+    BatchWritePartialError, BatchWriteReport, SeriesQueryOutcome, StableSeriesGroup,
+};
 use super::TaosPool;
 
 impl TaosPool {
@@ -247,5 +251,97 @@ impl TaosPool {
             ));
         }
         Ok(points)
+    }
+
+    /// 批量区间读：对一组 [`SeriesQuery`] 并发执行 [`TaosPool::query_series`] 语义，
+    /// 结果按请求顺序逐项返回。
+    ///
+    /// - 并发上限由池 `max_in_flight` 信号量统一约束，无需调用方自行限流；
+    /// - 单表失败只落在该项的 [`SeriesQueryOutcome::result`]，不影响同批其他表；
+    /// - 空 `queries` 返回空 `Vec`；
+    /// - 指标口径与逐条 `query_series` 一致（每项独立计 `query_ok` / `query_err`）。
+    pub async fn query_series_batch(
+        &self,
+        queries: &[crate::client::SeriesQuery],
+    ) -> Vec<SeriesQueryOutcome> {
+        futures_util::future::join_all(queries.iter().map(|query| async {
+            SeriesQueryOutcome {
+                table: query.table.clone(),
+                result: self
+                    .query_series_inner(&query.table, query.start_ns, query.end_ns)
+                    .await,
+            }
+        }))
+        .await
+    }
+
+    /// 超级表批量读：一次 SQL 覆盖 stable 的全部子表，按 `TBNAME` 分组返回。
+    ///
+    /// 语义与 [`TaosPool::query_series`] 对齐：stable 不存在或区间为空返回空 `Vec`；
+    /// 结果行数仍受 `max_query_rows` 约束。返回分组按子表名字典序稳定排序，
+    /// 组内行按 `ts` 升序（与全局 `ORDER BY ts` 一致）。
+    pub async fn query_stable_series(
+        &self,
+        stable: &str,
+        start_ns: i64,
+        end_ns: i64,
+    ) -> TaosResult<Vec<StableSeriesGroup>> {
+        validate_stable_ident(stable)?;
+        if start_ns > end_ns {
+            return Err(TaosError::Invalid(
+                "query_stable_series: start > end".to_owned(),
+            ));
+        }
+        if let Err(error) = self.verify_decimal_schema(stable).await {
+            if error.is_not_found() {
+                return Ok(Vec::new());
+            }
+            return Err(error);
+        }
+        let precision = self.precision();
+        let limit = self
+            .inner
+            .config
+            .max_query_rows
+            .checked_add(1)
+            .ok_or_else(|| TaosError::Config("max_query_rows 溢出".to_owned()))?;
+        let sql = format!(
+            "SELECT ts, bid, ask, symbol, TBNAME FROM `{stable}` \
+             WHERE ts >= {} AND ts <= {} ORDER BY ts ASC LIMIT {limit}",
+            precision.from_nanos(start_ns),
+            precision.from_nanos(end_ns)
+        );
+        let result = match self.exec(&sql).await {
+            Ok(result) => result,
+            Err(error) if error.is_not_found() => return Ok(Vec::new()),
+            Err(error) => return Err(error),
+        };
+        if result.rows.len() > self.inner.config.max_query_rows {
+            return Err(TaosError::Unavailable(format!(
+                "查询结果超过 max_query_rows={}",
+                self.inner.config.max_query_rows
+            )));
+        }
+
+        let mut groups: BTreeMap<String, Vec<TaosPoint>> = BTreeMap::new();
+        for row in result.rows {
+            if row.len() < 5 {
+                continue;
+            }
+            let timestamp_ns = parse_ts_cell(&row[0], precision)?;
+            groups
+                .entry(row[4].clone())
+                .or_default()
+                .push(TaosPoint::new(
+                    row[3].clone(),
+                    timestamp_ns,
+                    row[1].clone(),
+                    row[2].clone(),
+                ));
+        }
+        Ok(groups
+            .into_iter()
+            .map(|(table, points)| StableSeriesGroup { table, points })
+            .collect())
     }
 }

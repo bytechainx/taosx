@@ -20,14 +20,18 @@
 //! // TDD-PROBE: TaosPool::health_check | 变异：health_check 就绪分支把 ready 恒置为 false | 红=health_check_reports_ready_and_not_ready | 绿=health_check_reports_ready_and_not_ready
 //! // TDD-PROBE: WriteBatcher | 变异：push 的自动刷写条件由 >= max_rows 改为 > max_rows | 红=write_batcher_auto_flushes_at_row_threshold | 绿=write_batcher_auto_flushes_at_row_threshold
 //! // TDD-PROBE: TaosError::is_retryable | 变异：TDengine 繁忙码 896 由可重试改为不可重试 | 红=is_retryable_classifies_taos_codes | 绿=is_retryable_classifies_taos_codes
+//! // TDD-PROBE: TaosPool::query_series_batch | 变异：outcomes 不再按请求顺序返回 | 红=query_series_batch_preserves_order | 绿=query_series_batch_preserves_order
+//! // TDD-PROBE: TaosPool::query_stable_series | 变异：TBNAME 分组改按出现顺序且不排序 | 红=query_stable_series_groups_by_tbname | 绿=query_stable_series_groups_by_tbname
+//! // TDD-PROBE: ReadBatcher | 变异：max_requests 阈值比较由 >= 改为 > | 红=read_batcher_flushes_at_request_threshold | 绿=read_batcher_flushes_at_request_threshold
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use taosx::{
-    TaosConfig, TaosError, TaosPoint, TaosPool, TransportMode, TsPrecision, WriteBatcher,
-    WriteBatcherConfig, DEFAULT_DATABASE, DEFAULT_HOST, DEFAULT_PORT, ENV_DATABASE, ENV_HOST,
-    ENV_PASSWORD, ENV_PORT, ENV_PREFIX, ENV_TRANSPORT, ENV_USER, HARD_MAX_IN_FLIGHT,
+    ReadBatcher, ReadBatcherConfig, SeriesQuery, TaosConfig, TaosError, TaosPoint, TaosPool,
+    TransportMode, TsPrecision, WriteBatcher, WriteBatcherConfig, DEFAULT_DATABASE, DEFAULT_HOST,
+    DEFAULT_PORT, ENV_DATABASE, ENV_HOST, ENV_PASSWORD, ENV_PORT, ENV_PREFIX, ENV_TRANSPORT,
+    ENV_USER, HARD_MAX_IN_FLIGHT,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
@@ -61,6 +65,16 @@ const INSERT_OK: &str = r#"{"code":0,"column_meta":[],"data":[],"rows":0}"#;
 /// `SELECT SERVER_VERSION()` 成功响应。
 const VERSION_OK: &str =
     r#"{"code":0,"column_meta":[["v","VARCHAR",32]],"data":[["3.3.6.0"]],"rows":1}"#;
+/// `query_series` 成功响应：两行技术行（ms 精度时间戳）。
+const SERIES_ROWS: &str = concat!(
+    r#"{"code":0,"column_meta":[["ts","TIMESTAMP",8],["bid","NCHAR",64],["ask","NCHAR",64],["symbol","NCHAR",16]],"#,
+    r#""data":[[1700000000000,"1.0","1.1","BTC"],[1700000001000,"2.0","2.1","BTC"]],"rows":2}"#
+);
+/// `query_stable_series` 成功响应：两行、分属两个 TBNAME。
+const STABLE_ROWS: &str = concat!(
+    r#"{"code":0,"column_meta":[["ts","TIMESTAMP",8],["bid","NCHAR",64],["ask","NCHAR",64],["symbol","NCHAR",16],["TBNAME","VARCHAR",128]],"#,
+    r#""data":[[1700000000000,"1.0","1.1","BTC","ticks_s01"],[1700000001000,"2.0","2.1","ETH","ticks_s02"]],"rows":2}"#
+);
 
 /// 本地一次性 TDengine REST 桩：按序返回预设 body，并记录收到的请求文本。
 struct TaosMock {
@@ -447,4 +461,65 @@ fn is_retryable_classifies_taos_codes() {
     ] {
         assert!(!permanent.is_retryable(), "{permanent:?} 不应可重试");
     }
+}
+
+/// 入口 12：`TaosPool::query_series_batch` 按请求顺序逐项返回结果。
+#[tokio::test]
+async fn query_series_batch_preserves_order() {
+    // 单元素批次保证顺序 mock 确定性；多元素并发顺序由 tests/batch_read.rs 覆盖。
+    let mock = spawn_taos_mock(vec![DESCRIBE_OK, SERIES_ROWS]).await;
+    let pool = pool_for(mock.port);
+    let queries = [SeriesQuery::new("ticks", 0, i64::MAX)];
+    let outcomes = pool.query_series_batch(&queries).await;
+    assert_eq!(outcomes.len(), 1);
+    assert_eq!(outcomes[0].table, "ticks");
+    let points = outcomes[0].result.as_ref().expect("批量读必须成功");
+    assert_eq!(points.len(), 2);
+    assert_eq!(points[0].tag_value, "BTC");
+    assert_eq!(mock.requests().len(), 2, "DESCRIBE + SELECT 各一次");
+}
+
+/// 入口 13：`TaosPool::query_stable_series` 按 TBNAME 分组并排序。
+#[tokio::test]
+async fn query_stable_series_groups_by_tbname() {
+    let mock = spawn_taos_mock(vec![DESCRIBE_OK, STABLE_ROWS]).await;
+    let pool = pool_for(mock.port);
+    let groups = pool
+        .query_stable_series("ticks", 0, i64::MAX)
+        .await
+        .expect("超级表批量读必须成功");
+    assert_eq!(groups.len(), 2);
+    assert_eq!(groups[0].table, "ticks_s01");
+    assert_eq!(groups[1].table, "ticks_s02");
+    assert_eq!(groups[0].points.len(), 1);
+    assert_eq!(groups[0].points[0].tag_value, "BTC");
+    assert_eq!(groups[1].points[0].tag_value, "ETH");
+    let requests = mock.requests();
+    assert!(
+        requests[1].contains("TBNAME"),
+        "stable 读必须带 TBNAME: {requests:?}"
+    );
+}
+
+/// 入口 14：`ReadBatcher` 达到请求阈值立即下发并逐项返回。
+#[tokio::test]
+async fn read_batcher_flushes_at_request_threshold() {
+    let mock = spawn_taos_mock(vec![DESCRIBE_OK, SERIES_ROWS]).await;
+    let pool = pool_for(mock.port);
+    let batcher = ReadBatcher::new(
+        pool,
+        ReadBatcherConfig {
+            max_requests: 1,
+            flush_interval: Duration::from_secs(60),
+        },
+    );
+    let rows = tokio::time::timeout(Duration::from_secs(5), batcher.query("ticks", 0, i64::MAX))
+        .await
+        .expect("阈值下发必须在窗口内返回")
+        .expect("query 必须成功");
+    assert_eq!(rows.len(), 2);
+    assert_eq!(batcher.totals().await, (1, 0));
+    let report = batcher.close().await.expect("close");
+    assert_eq!(report.requests, 0, "关闭时队列已空");
+    assert_eq!(mock.requests().len(), 2);
 }

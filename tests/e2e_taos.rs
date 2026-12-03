@@ -48,11 +48,12 @@ use futures_util::{FutureExt as _, StreamExt};
 use taosx::{
     build_insert_sql_chunks, build_native_ws_url, connect_native_ws, exec_sql_ws, exec_sql_ws_rows,
     probe_native_tcp, to_native_grid, validate_mode, ws_probe_totals, BatchWritePartialError,
-    BatchWriteReport, BatcherCloseError, BatcherCloseReport, GridWindow, RetryPolicy, TaosClient,
-    TaosConfig, TaosConfigBuilder, TaosError, TaosExecResult, TaosHealth, TaosMetricsSnapshot,
-    TaosPoint, TaosPool, TaosPoolStats, TaosQueryStream, TaosResult, TransportMode, TsPrecision,
-    WriteBatcher, WriteBatcherConfig, WsQueryResult, WsValue, DEFAULT_DATABASE, DEFAULT_HOST,
-    DEFAULT_PORT, DEFAULT_USER, ENV_ACQUIRE_TIMEOUT_MS, ENV_BATCH_MAX_BYTES, ENV_BATCH_MAX_ROWS,
+    BatchWriteReport, BatcherCloseError, BatcherCloseReport, GridWindow, ReadBatchReport,
+    ReadBatcher, ReadBatcherConfig, RetryPolicy, SeriesQuery, TaosClient, TaosConfig,
+    TaosConfigBuilder, TaosError, TaosExecResult, TaosHealth, TaosMetricsSnapshot, TaosPoint,
+    TaosPool, TaosPoolStats, TaosQueryStream, TaosResult, TransportMode, TsPrecision, WriteBatcher,
+    WriteBatcherConfig, WsQueryResult, WsValue, DEFAULT_DATABASE, DEFAULT_HOST, DEFAULT_PORT,
+    DEFAULT_USER, ENV_ACQUIRE_TIMEOUT_MS, ENV_BATCH_MAX_BYTES, ENV_BATCH_MAX_ROWS,
     ENV_CLOSE_TIMEOUT_MS, ENV_DATABASE, ENV_HOST, ENV_HOSTS, ENV_MAX_IN_FLIGHT, ENV_MAX_QUERY_ROWS,
     ENV_MAX_RESPONSE_BYTES, ENV_PASSWORD, ENV_PORT, ENV_PRECISION, ENV_PREFIX, ENV_TIMEOUT_MS,
     ENV_TLS, ENV_TLS_CA_FILE, ENV_TRANSPORT, ENV_USER, ENV_WRITE_MAX_ATTEMPTS,
@@ -268,6 +269,19 @@ const E2E_MANIFEST: &[(&str, &str)] = &[
     ("fn", "TaosPool::write_series"),
     ("fn", "TaosPool::query_series_stream"),
     ("fn", "TaosPool::query_series_stream_chunked"),
+    ("fn", "TaosPool::query_series_batch"),
+    ("fn", "TaosPool::query_stable_series"),
+    ("type", "SeriesQuery"),
+    ("fn", "SeriesQuery::new"),
+    ("field", "SeriesQuery::table"),
+    ("field", "SeriesQuery::start_ns"),
+    ("field", "SeriesQuery::end_ns"),
+    ("type", "SeriesQueryOutcome"),
+    ("field", "SeriesQueryOutcome::table"),
+    ("field", "SeriesQueryOutcome::result"),
+    ("type", "StableSeriesGroup"),
+    ("field", "StableSeriesGroup::table"),
+    ("field", "StableSeriesGroup::points"),
     ("type", "TaosPoolStats"),
     ("field", "TaosPoolStats::closed"),
     ("field", "TaosPoolStats::in_flight"),
@@ -291,6 +305,20 @@ const E2E_MANIFEST: &[(&str, &str)] = &[
     ("field", "WriteBatcherConfig::flush_interval"),
     ("field", "WriteBatcherConfig::max_bytes_hint"),
     ("field", "WriteBatcherConfig::max_rows"),
+    ("type", "ReadBatcher"),
+    ("fn", "ReadBatcher::close"),
+    ("fn", "ReadBatcher::flush"),
+    ("fn", "ReadBatcher::new"),
+    ("fn", "ReadBatcher::pending_len"),
+    ("fn", "ReadBatcher::query"),
+    ("fn", "ReadBatcher::totals"),
+    ("type", "ReadBatcherConfig"),
+    ("field", "ReadBatcherConfig::flush_interval"),
+    ("field", "ReadBatcherConfig::max_requests"),
+    ("type", "ReadBatchReport"),
+    ("field", "ReadBatchReport::failed"),
+    ("field", "ReadBatchReport::ok"),
+    ("field", "ReadBatchReport::requests"),
     ("const", "DEFAULT_DATABASE"),
     ("const", "DEFAULT_HOST"),
     ("const", "DEFAULT_PORT"),
@@ -1758,6 +1786,60 @@ async fn data_plane(
         "chunk_hint=0 必须被拒绝"
     );
 
+    // —— 批量读：多表批量 + 超级表 TBNAME 分组 ——
+    hit("fn", "TaosPool::query_series_batch");
+    hit("type", "SeriesQuery");
+    hit("fn", "SeriesQuery::new");
+    let batch_queries = [
+        SeriesQuery::new(stable, base_ts - 1, upper),
+        SeriesQuery::new(stable, base_ts - 1, base_ts + 1_000_000_000),
+    ];
+    hit("field", "SeriesQuery::table");
+    assert_eq!(batch_queries[0].table, stable);
+    hit("field", "SeriesQuery::start_ns");
+    assert_eq!(batch_queries[0].start_ns, base_ts - 1);
+    hit("field", "SeriesQuery::end_ns");
+    assert_eq!(batch_queries[0].end_ns, upper);
+    let outcomes = pool.query_series_batch(&batch_queries).await;
+    hit("type", "SeriesQueryOutcome");
+    assert_eq!(outcomes.len(), 2);
+    hit("field", "SeriesQueryOutcome::table");
+    assert_eq!(outcomes[0].table, stable);
+    hit("field", "SeriesQueryOutcome::result");
+    assert_eq!(
+        outcomes[0]
+            .result
+            .as_ref()
+            .expect("批量读首项必须成功")
+            .len(),
+        9
+    );
+    assert_eq!(
+        outcomes[1]
+            .result
+            .as_ref()
+            .expect("批量读次项必须成功")
+            .len(),
+        2,
+        "窄区间只含 offset 0/1 两行"
+    );
+
+    hit("fn", "TaosPool::query_stable_series");
+    let groups = pool
+        .query_stable_series(stable, base_ts - 1, upper)
+        .await
+        .expect("超级表批量读必须成功");
+    hit("type", "StableSeriesGroup");
+    assert_eq!(groups.len(), 1, "单 tag 只有一个子表分组");
+    hit("field", "StableSeriesGroup::table");
+    assert!(
+        groups[0].table.starts_with(&format!("{stable}_s")),
+        "TBNAME 应为子表名: {}",
+        groups[0].table
+    );
+    hit("field", "StableSeriesGroup::points");
+    assert_eq!(groups[0].points.len(), 9);
+
     // 故障注入点：此刻超级表与子表都已存在、数据已写入，但正常收尾尚未执行。
     maybe_inject_fault("after-write");
 
@@ -2222,6 +2304,88 @@ async fn phase_write_batcher(configs: &E2EConfigs, registry: &ResourceRegistry) 
     pool.close().await.expect("close 必须成功");
 }
 
+/// 阶段 10：`ReadBatcher` 的合并窗口、显式 flush 与关闭语义。
+async fn phase_read_batcher(configs: &E2EConfigs, registry: &ResourceRegistry) {
+    let pool = TaosPool::connect(configs.rest.clone())
+        .await
+        .expect("read batcher 用池建连必须成功");
+    let stable = unique_name("taosx_e2e_readbatcher");
+    let tag = unique_tag();
+    let base_ts = aligned_now_ns();
+    registry.register_stable(&stable);
+    pool.ensure_stable(&stable).await.expect("建超级表必须成功");
+    pool.write_batch(
+        &stable,
+        &[
+            TaosPoint::new(&tag, base_ts, "1.0", "1.1"),
+            TaosPoint::new(&tag, base_ts + 1_000_000_000, "1.2", "1.3"),
+        ],
+    )
+    .await
+    .expect("写入必须成功");
+
+    hit("type", "ReadBatcherConfig");
+    let config = ReadBatcherConfig {
+        max_requests: 8,
+        flush_interval: Duration::from_millis(50),
+    };
+    hit("field", "ReadBatcherConfig::max_requests");
+    assert_eq!(config.max_requests, 8);
+    hit("field", "ReadBatcherConfig::flush_interval");
+    assert_eq!(config.flush_interval, Duration::from_millis(50));
+
+    hit("type", "ReadBatcher");
+    hit("fn", "ReadBatcher::new");
+    let batcher = ReadBatcher::new(pool.clone(), config);
+
+    hit("fn", "ReadBatcher::query");
+    let rows = tokio::time::timeout(
+        Duration::from_secs(10),
+        batcher.query(&stable, base_ts - 1, base_ts + 100_000_000_000),
+    )
+    .await
+    .expect("合并窗口内必须返回")
+    .expect("query 必须成功");
+    assert_eq!(rows.len(), 2);
+
+    hit("fn", "ReadBatcher::pending_len");
+    assert_eq!(batcher.pending_len().await, 0);
+    hit("fn", "ReadBatcher::totals");
+    assert_eq!(batcher.totals().await, (1, 0));
+
+    hit("fn", "ReadBatcher::flush");
+    let report = batcher.flush().await.expect("flush 必须成功");
+    hit("type", "ReadBatchReport");
+    let ReadBatchReport {
+        requests,
+        ok,
+        failed,
+    } = report;
+    hit("field", "ReadBatchReport::requests");
+    assert_eq!(requests, 0, "队列已空时 flush 无下发");
+    hit("field", "ReadBatchReport::ok");
+    assert_eq!(ok, 0);
+    hit("field", "ReadBatchReport::failed");
+    assert_eq!(failed, 0);
+
+    hit("fn", "ReadBatcher::close");
+    let closed = batcher.close().await.expect("close 必须成功");
+    assert_eq!(closed.requests, 0);
+    assert!(
+        matches!(
+            batcher.query(&stable, base_ts - 1, base_ts + 1).await,
+            Err(TaosError::Closed(_))
+        ),
+        "关闭后 query 必须被拒绝"
+    );
+
+    drop_stable(&pool, &stable)
+        .await
+        .expect("收尾清理必须成功且无残留");
+    hit("fn", "TaosPool::close");
+    pool.close().await.expect("close 必须成功");
+}
+
 /// 单一驱动用例：保证阶段顺序与覆盖断言在同一个进程内完成。
 ///
 /// **异常安全**：场景整体包在 `catch_unwind`（`futures_util` 的 async 版本，非
@@ -2245,6 +2409,7 @@ async fn e2e_taos_all_public_api() {
         phase_native_transport(&configs, &registry).await;
         phase_connect_from_env(&configs).await;
         phase_write_batcher(&configs, &registry).await;
+        phase_read_batcher(&configs, &registry).await;
     })
     .catch_unwind()
     .await;
