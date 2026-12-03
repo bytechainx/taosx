@@ -8,6 +8,17 @@
 
 ## [Unreleased]
 
+### 新增
+
+- 批量读能力（三种形态，写侧不变）：
+  - `TaosPool::query_series_batch(&[SeriesQuery])`：多表区间读并发下发（并发上限由池
+    `max_in_flight` 统一约束），按请求顺序返回 `Vec<SeriesQueryOutcome>`，单表失败按项隔离；
+  - `TaosPool::query_stable_series(stable, start_ns, end_ns)`：超级表一次 `SELECT ... TBNAME`
+    覆盖全部子表，按子表名排序分组返回 `Vec<StableSeriesGroup>`，组内 `ts` 升序；
+  - `ReadBatcher` / `ReadBatcherConfig` / `ReadBatchReport`：与 `WriteBatcher` 对称的异步读
+    批处理器，`query` 请求按 `max_requests` / `flush_interval` 合并窗口下发，逐项 oneshot
+    返回，`flush` / `close` 显式排空。
+
 ### 修正
 
 - `deny.toml` 新增 `RUSTSEC-2026-0543`（chrono 停维护）书面例外：本仓直接依赖，

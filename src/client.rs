@@ -35,7 +35,8 @@ mod write;
 pub use sql::build_insert_sql_chunks;
 pub(crate) use sql::validate_chunk_hint;
 pub use types::{
-    BatchWritePartialError, BatchWriteReport, TaosExecResult, TaosHealth, TaosPoolStats,
+    BatchWritePartialError, BatchWriteReport, SeriesQuery, SeriesQueryOutcome, StableSeriesGroup,
+    TaosExecResult, TaosHealth, TaosPoolStats,
 };
 
 use self::response::{parse_taos_json, read_response_limited, validate_decimal_schema};

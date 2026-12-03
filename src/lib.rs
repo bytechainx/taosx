@@ -87,13 +87,15 @@ mod error;
 mod metrics;
 mod native;
 mod point;
+mod read_batch;
 mod retry;
 mod stream;
 
 pub use batcher::{BatcherCloseError, BatcherCloseReport, WriteBatcher, WriteBatcherConfig};
 pub use client::{
-    build_insert_sql_chunks, BatchWritePartialError, BatchWriteReport, TaosClient, TaosExecResult,
-    TaosHealth, TaosPool, TaosPoolStats,
+    build_insert_sql_chunks, BatchWritePartialError, BatchWriteReport, SeriesQuery,
+    SeriesQueryOutcome, StableSeriesGroup, TaosClient, TaosExecResult, TaosHealth, TaosPool,
+    TaosPoolStats,
 };
 pub use config::{
     to_native_grid, GridWindow, TaosConfig, TaosConfigBuilder, TransportMode, TsPrecision,
@@ -112,5 +114,6 @@ pub use native::{
     validate_mode, WsQueryResult, WsValue,
 };
 pub use point::TaosPoint;
+pub use read_batch::{ReadBatchReport, ReadBatcher, ReadBatcherConfig};
 pub use retry::RetryPolicy;
 pub use stream::TaosQueryStream;

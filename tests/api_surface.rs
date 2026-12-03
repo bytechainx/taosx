@@ -11,11 +11,12 @@ use std::time::Duration;
 use taosx::{
     build_insert_sql_chunks, build_native_ws_url, connect_native_ws, exec_sql_ws, exec_sql_ws_rows,
     probe_native_tcp, validate_mode, ws_probe_totals, BatchWritePartialError, BatchWriteReport,
-    BatcherCloseError, BatcherCloseReport, RetryPolicy, TaosClient, TaosConfig, TaosConfigBuilder,
-    TaosError, TaosExecResult, TaosHealth, TaosMetricsSnapshot, TaosPoint, TaosPool, TaosPoolStats,
-    TaosQueryStream, TaosResult, TransportMode, TsPrecision, WriteBatcher, WriteBatcherConfig,
-    WsQueryResult, WsValue, HARD_MAX_BATCH_BYTES, HARD_MAX_BATCH_ROWS, HARD_MAX_CLOSE_TIMEOUT,
-    HARD_MAX_IN_FLIGHT, HARD_MAX_QUERY_ROWS, HARD_MAX_RESPONSE_BYTES,
+    BatcherCloseError, BatcherCloseReport, ReadBatchReport, ReadBatcher, ReadBatcherConfig,
+    RetryPolicy, SeriesQuery, SeriesQueryOutcome, StableSeriesGroup, TaosClient, TaosConfig,
+    TaosConfigBuilder, TaosError, TaosExecResult, TaosHealth, TaosMetricsSnapshot, TaosPoint,
+    TaosPool, TaosPoolStats, TaosQueryStream, TaosResult, TransportMode, TsPrecision, WriteBatcher,
+    WriteBatcherConfig, WsQueryResult, WsValue, HARD_MAX_BATCH_BYTES, HARD_MAX_BATCH_ROWS,
+    HARD_MAX_CLOSE_TIMEOUT, HARD_MAX_IN_FLIGHT, HARD_MAX_QUERY_ROWS, HARD_MAX_RESPONSE_BYTES,
 };
 
 #[test]
@@ -35,6 +36,12 @@ fn public_types_are_send_and_sync() {
     assert_send_sync::<TaosPoint>();
     assert_send_sync::<WriteBatcher>();
     assert_send_sync::<WriteBatcherConfig>();
+    assert_send_sync::<ReadBatcher>();
+    assert_send_sync::<ReadBatcherConfig>();
+    assert_send_sync::<ReadBatchReport>();
+    assert_send_sync::<SeriesQuery>();
+    assert_send_sync::<SeriesQueryOutcome>();
+    assert_send_sync::<StableSeriesGroup>();
     assert_send_sync::<BatcherCloseReport>();
     assert_send_sync::<BatcherCloseError>();
     assert_send_sync::<TaosQueryStream>();
