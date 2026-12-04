@@ -221,3 +221,44 @@
 在副本中仅将 `tokio::spawn(task).await` 托管边界改为直接等待 `task`。运行 `cargo test --locked --offline --test aidd_boundary aidd_12_cancel_flush_driver_does_not_strand_close`。变异后退出 `101`，同批等待者收到结果通道断开的 `Closed`，触发正常结果断言。恢复后相同命令退出 `0`，再执行完整 `aidd_boundary` 退出 `0`，12 个用例全部通过。
 
 本记录覆盖本地离线检查、指定真连环境和公开函数执行。服务凭据只在测试进程内注入。本步冻结为本地候选提交，发布、远端 CI 执行和合入仍按后续流程处理。
+
+## 2026-12-05 盲审返工复验（事项 #42）
+
+本轮代码冻结提交为 `496788db5074a5091cf620ac1bbf06720b284865`。首次关闭在同步临界区登记关闭并启动独立排空任务。每批首项安排独立窗口，普通刷写提前排空时会取消对应窗口。结算守卫在刷写任务异常退出时向已出队请求返回 `Unavailable` 并计入失败。三个操作入口在改动状态前检查 Tokio 运行时上下文。
+
+### 回归与故障注入
+
+| 场景 | 冻结提交实测 |
+| --- | --- |
+| 取消正在等待刷写锁的关闭 | `dropped_close_finishes_after_inflight_flush` 通过。桩收到剩余请求的 SQL。后续 `flush()` 返回 `Closed`，累计成功 2 项，待发为 0。 |
+| 托管刷写展开 panic | `panic_settles_taken_reads_and_releases_flush_lock` 通过。等待者收到 `Unavailable`，失败累计 1 项，后续关闭完成。 |
+| 丢弃唯一窗口等待者 | `dropped_only_waiter_is_flushed_by_window` 通过。50 ms 窗口驱动独立下发，桩收到 `SELECT`，累计成功 1 项，待发为 0。 |
+| 缺少 Tokio 运行时 | `operations_without_runtime_do_not_change_state` 通过。三个入口均返回 `Unavailable`，队列、窗口、关闭和统计状态保持原值。 |
+| 取消阈值刷写驱动者 | AIDD-12 持有最后一个 `SELECT` 响应。取消后单独轮询关闭仍为 `Pending`。响应放行后，幸存请求取得 BTC，累计成功 2 项，待发和连接池在途均为 0。 |
+
+### 门禁及稳定性
+
+以下命令的 Cargo 依赖解析使用锁定文件。默认 Rust 为 1.99.0，MSRV 为 1.88.0。离线、MSRV、覆盖率和变异各使用独立目标目录。
+
+| 命令 | 实测 |
+| --- | --- |
+| `cargo fmt --all -- --check` | 退出 0 |
+| `cargo clippy --workspace --all-targets --all-features --locked --offline -- -D warnings` 及相同参数的 `cargo +1.88.0 clippy` | 各退出 0 |
+| `cargo check --workspace --all-features --locked --offline` 及相同参数的 `cargo +1.88.0 check` | 各退出 0 |
+| `cargo test --workspace --all-features --locked --offline` | 三轮各退出 0，247 通过、0 失败、3 个需真连的用例按设置忽略 |
+| `cargo test --doc --all-features --locked --offline` | 退出 0，2 通过 |
+| `RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --all-features --locked --offline` 及追加 `--document-private-items` 的同一命令 | 各退出 0 |
+| `cargo package --no-verify --locked --offline` | 退出 0，0 条 yanked 告警 |
+| `cargo deny check` | 退出 0，通告、依赖、许可证和来源通过 |
+| `cargo bench --locked --offline --bench hot_path -- --quick` | 退出 0 |
+| `CARGO_NET_OFFLINE=true node scripts/verify-e2e-coverage.mjs taosx --crate-dir <隔离树> --target-dir <覆盖率目录> --no-coverage --json` | 退出 0，公开项 295 = 295、公开函数 123 项，`ok=true` |
+
+`cargo test --locked --offline --test <套件>` 的结果为 `batch_read` 五轮各通过 10 项，`tdd_contracts` 五轮各通过 14 项，`aidd_boundary` 五轮各通过 12 项。各轮均退出 0，0 失败、0 忽略。
+
+在测试进程内分别注入 WS 和 REST 配置后，运行 `cargo test --locked --offline --test live_taos -- --ignored --test-threads=1`，两个协议各通过 2 项并退出 0。注入 WS 配置后运行 `cargo test --locked --offline --test e2e_taos -- --include-ignored --test-threads=1`，三轮各通过 1 项并退出 0。注入 WS 配置后移除静态检查命令的 `--no-coverage`，完整 LLVM 测量退出 0，公开面 295 = 295，公开函数 123/123，`uncovered=[]`，`ok=true`。
+
+### 最小语义变异
+
+独立副本将刷写任务由 `handle.spawn(task).await` 改为直接 `task.await`。目标 AIDD-12 用例退出 101，失败断言为「取消刷写驱动者后，关闭仍应等待最后一个 SELECT 响应」。恢复源码后，目标用例退出 0，1 项通过。随后完整 `aidd_boundary` 退出 0，12 项通过。
+
+旧登记 9 条、本轮前已复核的登记 3 条均保留。相对基线的锁定文件差异仍仅涉及 `pin-project-lite 0.2.19`。本记录的验证绑定本地候选提交。
