@@ -21,7 +21,7 @@
 //! // TDD-PROBE: WriteBatcher | 变异：push 的自动刷写条件由 >= max_rows 改为 > max_rows | 红=write_batcher_auto_flushes_at_row_threshold | 绿=write_batcher_auto_flushes_at_row_threshold
 //! // TDD-PROBE: TaosError::is_retryable | 变异：TDengine 繁忙码 896 由可重试改为不可重试 | 红=is_retryable_classifies_taos_codes | 绿=is_retryable_classifies_taos_codes
 //! // TDD-PROBE: TaosPool::query_series_batch | 变异：outcomes 不再按请求顺序返回 | 红=query_series_batch_preserves_order | 绿=query_series_batch_preserves_order
-//! // TDD-PROBE: TaosPool::query_stable_series | 变异：TBNAME 分组改按出现顺序且不排序 | 红=query_stable_series_groups_by_tbname | 绿=query_stable_series_groups_by_tbname
+//! // TDD-PROBE: TaosPool::query_stable_series | 变异：反转 TBNAME 分组顺序或将 ORDER BY ts 改为 DESC | 红=query_stable_series_groups_by_tbname | 绿=query_stable_series_groups_by_tbname
 //! // TDD-PROBE: ReadBatcher | 变异：max_requests 阈值比较由 >= 改为 > | 红=read_batcher_flushes_at_request_threshold | 绿=read_batcher_flushes_at_request_threshold
 
 use std::sync::{Arc, Mutex};
@@ -70,10 +70,10 @@ const SERIES_ROWS: &str = concat!(
     r#"{"code":0,"column_meta":[["ts","TIMESTAMP",8],["bid","NCHAR",64],["ask","NCHAR",64],["symbol","NCHAR",16]],"#,
     r#""data":[[1700000000000,"1.0","1.1","BTC"],[1700000001000,"2.0","2.1","BTC"]],"rows":2}"#
 );
-/// `query_stable_series` 成功响应：两行、分属两个 TBNAME。
+/// `query_stable_series` 查询夹具：三行分属两个 TBNAME，同组较早记录位于末尾。
 const STABLE_ROWS: &str = concat!(
     r#"{"code":0,"column_meta":[["ts","TIMESTAMP",8],["bid","NCHAR",64],["ask","NCHAR",64],["symbol","NCHAR",16],["TBNAME","VARCHAR",128]],"#,
-    r#""data":[[1700000000000,"1.0","1.1","BTC","ticks_s01"],[1700000001000,"2.0","2.1","ETH","ticks_s02"]],"rows":2}"#
+    r#""data":[[1700000000000,"2.0","2.1","ETH","ticks_s02"],[1700000002000,"1.0","1.1","BTC","ticks_s01"],[1700000001000,"3.0","3.1","BTC","ticks_s01"]],"rows":3}"#
 );
 
 /// 本地一次性 TDengine REST 桩：按序返回预设 body，并记录收到的请求文本。
@@ -92,7 +92,7 @@ impl TaosMock {
 }
 
 /// 起一个按序应答 `bodies.len()` 次请求的本地桩（响应带 `Connection: close`，每请求一条连接）。
-async fn spawn_taos_mock(bodies: Vec<&'static str>) -> TaosMock {
+async fn spawn_taos_mock(bodies: Vec<impl AsRef<str> + Send + 'static>) -> TaosMock {
     let listener = TcpListener::bind(("127.0.0.1", 0))
         .await
         .expect("绑定临时端口");
@@ -101,6 +101,7 @@ async fn spawn_taos_mock(bodies: Vec<&'static str>) -> TaosMock {
     let sink = Arc::clone(&received);
     tokio::spawn(async move {
         for body in bodies {
+            let body = body.as_ref();
             let (mut stream, _) = listener.accept().await.expect("接受连接");
             let request = read_request(&mut stream).await;
             sink.lock()
@@ -466,13 +467,17 @@ fn is_retryable_classifies_taos_codes() {
 /// 入口 12：`TaosPool::query_series_batch` 按请求顺序逐项返回结果。
 #[tokio::test]
 async fn query_series_batch_preserves_order() {
-    // 单元素批次保证顺序 mock 确定性；多元素并发顺序由 tests/batch_read.rs 覆盖。
     let mock = spawn_taos_mock(vec![DESCRIBE_OK, SERIES_ROWS]).await;
     let pool = pool_for(mock.port);
-    let queries = [SeriesQuery::new("ticks", 0, i64::MAX)];
+    let queries = [
+        SeriesQuery::new("ticks", 0, i64::MAX),
+        SeriesQuery::new("invalid table", 0, i64::MAX),
+    ];
     let outcomes = pool.query_series_batch(&queries).await;
-    assert_eq!(outcomes.len(), 1);
+    assert_eq!(outcomes.len(), 2);
     assert_eq!(outcomes[0].table, "ticks");
+    assert_eq!(outcomes[1].table, "invalid table");
+    assert!(matches!(outcomes[1].result, Err(TaosError::Invalid(_))));
     let points = outcomes[0].result.as_ref().expect("批量读必须成功");
     assert_eq!(points.len(), 2);
     assert_eq!(points[0].tag_value, "BTC");
@@ -482,7 +487,13 @@ async fn query_series_batch_preserves_order() {
 /// 入口 13：`TaosPool::query_stable_series` 按 TBNAME 分组并排序。
 #[tokio::test]
 async fn query_stable_series_groups_by_tbname() {
-    let mock = spawn_taos_mock(vec![DESCRIBE_OK, STABLE_ROWS]).await;
+    let mut response: serde_json::Value = serde_json::from_str(STABLE_ROWS).expect("批量读夹具");
+    // TDengine 按 SQL 的 ORDER BY 返回有序行，客户端分组时保留组内顺序。
+    response["data"]
+        .as_array_mut()
+        .expect("夹具必须有行数组")
+        .sort_by_key(|row| row[0].as_i64().expect("夹具时间戳必须为整数"));
+    let mock = spawn_taos_mock(vec![DESCRIBE_OK.to_owned(), response.to_string()]).await;
     let pool = pool_for(mock.port);
     let groups = pool
         .query_stable_series("ticks", 0, i64::MAX)
@@ -491,13 +502,19 @@ async fn query_stable_series_groups_by_tbname() {
     assert_eq!(groups.len(), 2);
     assert_eq!(groups[0].table, "ticks_s01");
     assert_eq!(groups[1].table, "ticks_s02");
-    assert_eq!(groups[0].points.len(), 1);
+    assert_eq!(groups[0].points.len(), 2);
+    assert_eq!(groups[0].points[0].timestamp_ns, 1_700_000_001_000_000_000);
+    assert_eq!(groups[0].points[1].timestamp_ns, 1_700_000_002_000_000_000);
     assert_eq!(groups[0].points[0].tag_value, "BTC");
     assert_eq!(groups[1].points[0].tag_value, "ETH");
     let requests = mock.requests();
     assert!(
         requests[1].contains("TBNAME"),
         "stable 读必须带 TBNAME: {requests:?}"
+    );
+    assert!(
+        requests[1].contains("ORDER BY ts ASC"),
+        "stable 读必须请求服务端按时间戳升序: {requests:?}"
     );
 }
 

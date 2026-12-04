@@ -20,7 +20,8 @@ use std::time::Duration;
 use taosx::{
     build_insert_sql_chunks, build_native_ws_url, connect_native_ws, exec_sql_ws, probe_native_tcp,
     validate_mode, ws_probe_totals, BatchWritePartialError, BatchWriteReport, BatcherCloseError,
-    BatcherCloseReport, RetryPolicy, TaosClient, TaosConfig, TaosConfigBuilder, TaosError,
+    BatcherCloseReport, ReadBatchReport, ReadBatcher, ReadBatcherConfig, RetryPolicy, SeriesQuery,
+    SeriesQueryOutcome, StableSeriesGroup, TaosClient, TaosConfig, TaosConfigBuilder, TaosError,
     TaosExecResult, TaosHealth, TaosMetricsSnapshot, TaosPoint, TaosPool, TaosPoolStats,
     TaosQueryStream, TaosResult, TransportMode, TsPrecision, WriteBatcher, WriteBatcherConfig,
     HARD_MAX_BATCH_BYTES, HARD_MAX_BATCH_ROWS, HARD_MAX_CLOSE_TIMEOUT, HARD_MAX_IN_FLIGHT,
@@ -197,6 +198,21 @@ async fn assert_resource_governance() {
         .expect("必须有一个请求被背压拒绝");
     assert!(matches!(starved, TaosError::Timeout(_)), "{starved:?}");
 
+    // 批量读的空请求、反向区间与显式关闭都可离线验证。
+    let read_pool = TaosPool::new(TaosConfig::default()).expect("离线批量读池");
+    assert!(read_pool.query_series_batch(&[]).await.is_empty());
+    assert!(matches!(
+        read_pool.query_stable_series("ticks", 2, 1).await,
+        Err(TaosError::Invalid(_))
+    ));
+    let batcher = ReadBatcher::new(read_pool, ReadBatcherConfig::default());
+    let report = batcher.close().await.expect("关闭空批次");
+    assert_eq!((report.requests, report.ok, report.failed), (0, 0, 0));
+    assert!(matches!(
+        batcher.query("ticks", 1, 2).await,
+        Err(TaosError::Closed(_))
+    ));
+
     // 有界查询流：chunk_hint = 0 拒绝；行数与 chunk_hint 可观测。
     // TaosQueryStream 未实现 Debug，无法用 expect_err，改 match 提取错误。
     let error = match TaosQueryStream::from_rows_chunked(vec![], 0) {
@@ -357,6 +373,12 @@ fn assert_gate_constraints() {
     exists::<WriteBatcherConfig>();
     exists::<BatcherCloseReport>();
     exists::<BatcherCloseError>();
+    exists::<SeriesQuery>();
+    exists::<SeriesQueryOutcome>();
+    exists::<StableSeriesGroup>();
+    exists::<ReadBatcher>();
+    exists::<ReadBatcherConfig>();
+    exists::<ReadBatchReport>();
     exists::<TaosQueryStream>();
     exists::<RetryPolicy>();
 

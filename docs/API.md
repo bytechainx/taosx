@@ -1,6 +1,6 @@
 # taosx 公开 API
 
-**版本 / 角色**：`taosx 1.0.0` MAJOR 候选 · TDengine 异步客户端（REST + 原生 WebSocket 双传输）；不代表发布或生产接受。
+**版本 / 角色**：`taosx` v1.1.0 验收候选 · TDengine 异步客户端（REST + 原生 WebSocket 双传输）；不代表发布或生产接受。
 
 ## 公开消费面
 
@@ -24,6 +24,12 @@
 | 观测 | `TaosMetricsSnapshot`、`ws_probe_totals` | 指标快照与 WS 探测计数 |
 | 原生 WS | `build_native_ws_url`、`connect_native_ws`、`exec_sql_ws`、`exec_sql_ws_rows`、`probe_native_tcp`、`validate_mode` | 握手探测、短会话 SQL 执行与完整结果读取 |
 | WS 结果集 | `WsQueryResult`、`WsValue` | `exec_sql_ws_rows` 的返回值：列名、类型码、精度、行值（`#[non_exhaustive]`） |
+
+## 批量读
+
+- `TaosPool::query_series_batch(&[SeriesQuery])` 并发执行纳秒闭区间查询，受池的 `max_in_flight` 约束。按请求顺序返回 `Vec<SeriesQueryOutcome>`，每项携带表名与独立结果。空请求返回空列表。
+- `TaosPool::query_stable_series(stable, start_ns, end_ns)` 执行一次带 `TBNAME` 的 SELECT，按子表名排序返回 `TaosResult<Vec<StableSeriesGroup>>`，组内按时间戳升序。超级表缺失或区间无数据时返回空列表，结果受 `max_query_rows` 约束。反向区间返回 `TaosError::Invalid`。
+- `ReadBatcher::query` 按 `max_requests` 或 `flush_interval` 触发一批独立查询，每个调用收到自己的结果。`flush` 和 `close` 显式排空，并以 `ReadBatchReport` 报告请求数、成功数和失败数。`pending_len` 和 `totals` 分别读取待处理数和累计成功、失败数。关闭后调用 `query` 返回 `TaosError::Closed`。
 
 ## SQL 注入防护
 

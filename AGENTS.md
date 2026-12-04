@@ -8,7 +8,7 @@ TDengine 异步客户端：REST + 原生 WebSocket 双传输，提供连接池�
 
 ## 技术栈
 
-- Rust edition 2021, rust-version 1.85
+- Rust edition 2021, rust-version 1.88
 - 关键依赖: `reqwest`（rustls-tls）、`tokio-tungstenite`、`tokio`、`serde`/`serde_json`、`thiserror`、`tracing`、`chrono`、`futures-util`、`toml`、`url`
 - 零内部耦合，不依赖 kernel/contracts 等私有 crate
 
@@ -16,27 +16,28 @@ TDengine 异步客户端：REST + 原生 WebSocket 双传输，提供连接池�
 
 ```text
 src/
-├── lib.rs       # 入口：模块声明 + 受控 re-export
-├── batcher.rs   # WriteBatcher 异步批量写入器
-├── client.rs    # TaosPool 连接池 + build_insert_sql_chunks 分块 SQL 构造
-├── client/      # 连接池实现子模块
-│   ├── response.rs # 响应解析
-│   ├── sql.rs      # SQL 执行与标识符校验
-│   ├── types.rs    # 内部类型
-│   └── write.rs    # 写入路径
-├── config.rs    # TaosConfig 门面：ENV_*/DEFAULT_*/HARD_MAX_* 常量、定义与 Default/Debug、
-│                # from_env/from_toml(_file)/validate/builder、apply_env_overrides、内联测试
-├── config/      # 配置子模块
-│   ├── builder.rs  # TaosConfigBuilder（链式覆盖）
-│   ├── endpoint.rs # REST / WS 端点 URL 与连接尝试主机序列
-│   ├── enums.rs    # TsPrecision / TransportMode
-│   └── parse.rs    # TOML 反序列化、env 读取、主机与标识符校验
-├── error.rs     # TaosError / TaosResult
-├── metrics.rs   # TaosMetricsSnapshot / ws_probe_totals 观测指标
-├── native.rs    # 原生 WebSocket 握手、短会话 SQL 执行、TCP 探测
-├── point.rs     # TaosPoint 数据点
-├── retry.rs     # RetryPolicy 重试策略
-└── stream.rs    # TaosQueryStream 有界查询流
+├── lib.rs             # 入口：模块声明 + 受控 re-export
+├── batcher.rs         # WriteBatcher 异步批量写入器
+├── read_batch.rs      # ReadBatcher / ReadBatcherConfig / ReadBatchReport
+├── client.rs          # TaosPool 连接池 + build_insert_sql_chunks 分块 SQL 构造
+├── client/            # 连接池实现子模块
+│   ├── response.rs    # 响应解析
+│   ├── sql.rs         # SQL 执行与标识符校验
+│   ├── types.rs       # 含 SeriesQuery / SeriesQueryOutcome / StableSeriesGroup
+│   └── write.rs       # 批量写入与区间读（含多表和超级表查询）
+├── config.rs          # TaosConfig 门面：ENV_*/DEFAULT_*/HARD_MAX_* 常量、定义与 Default/Debug、
+│                      # from_env/from_toml(_file)/validate/builder、apply_env_overrides、内联测试
+├── config/            # 配置子模块
+│   ├── builder.rs     # TaosConfigBuilder（链式覆盖）
+│   ├── endpoint.rs    # REST / WS 端点 URL 与连接尝试主机序列
+│   ├── enums.rs       # TsPrecision / TransportMode
+│   └── parse.rs       # TOML 反序列化、env 读取、主机与标识符校验
+├── error.rs           # TaosError / TaosResult
+├── metrics.rs         # TaosMetricsSnapshot / ws_probe_totals 观测指标
+├── native.rs          # 原生 WebSocket 握手、短会话 SQL 执行、TCP 探测
+├── point.rs           # TaosPoint 数据点
+├── retry.rs           # RetryPolicy 重试策略
+└── stream.rs          # TaosQueryStream 有界查询流
 ```
 
 ## 开发约定
@@ -64,7 +65,7 @@ doc / deny 书面暂缓声明（组织 `ci.md` §1：fmt + clippy + test 不可�
 
 - `cargo doc --workspace --no-deps --all-features`：**暂缓**。本仓库为单 crate 库，文档质量已由
   `#![deny(missing_docs)]` 与 doctest 覆盖；独立 doc 构建门禁待与 `cargo deny` 一并评估引入。
-- `cargo deny check`：**暂缓**。仓库尚无 `deny.toml`，供应链审计计划 2026-12 前建立。
+- `deny.toml` 已建立，本地 `cargo deny check` 通过（2026-12-04）。是否纳入 CI 门禁另议。
 
 热路径基准（离线，无需 TDengine 服务）：
 
