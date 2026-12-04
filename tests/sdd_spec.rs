@@ -199,12 +199,13 @@ async fn assert_resource_governance() {
     assert!(matches!(starved, TaosError::Timeout(_)), "{starved:?}");
 
     // 批量读的空请求、反向区间与显式关闭都可离线验证。
-    assert!(pool.query_series_batch(&[]).await.is_empty());
+    let read_pool = TaosPool::new(TaosConfig::default()).expect("离线批量读池");
+    assert!(read_pool.query_series_batch(&[]).await.is_empty());
     assert!(matches!(
-        pool.query_stable_series("ticks", 2, 1).await,
+        read_pool.query_stable_series("ticks", 2, 1).await,
         Err(TaosError::Invalid(_))
     ));
-    let batcher = ReadBatcher::new(pool, ReadBatcherConfig::default());
+    let batcher = ReadBatcher::new(read_pool, ReadBatcherConfig::default());
     let report = batcher.close().await.expect("关闭空批次");
     assert_eq!((report.requests, report.ok, report.failed), (0, 0, 0));
     assert!(matches!(

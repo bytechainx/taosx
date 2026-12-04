@@ -870,7 +870,7 @@ write_max_attempts = 3
             "错误消息必须包含「timeout 超过上限」: {msg}"
         );
         assert!(
-            msg.contains(&format!("{:.0?}", HARD_MAX_TIMEOUT)),
+            msg.contains(&format!("{HARD_MAX_TIMEOUT:.0?}")),
             "错误消息必须引用 HARD_MAX_TIMEOUT 实际值: {msg}"
         );
 
@@ -887,7 +887,7 @@ write_max_attempts = 3
             "错误消息必须包含「acquire_timeout 超过上限」: {msg}"
         );
         assert!(
-            msg.contains(&format!("{:.0?}", HARD_MAX_TIMEOUT)),
+            msg.contains(&format!("{HARD_MAX_TIMEOUT:.0?}")),
             "错误消息必须引用 HARD_MAX_TIMEOUT 实际值: {msg}"
         );
 
