@@ -53,19 +53,34 @@ src/
 
 ## 门禁（P0）
 
-与 `.github/workflows/ci.yml` 的 gate job 逐字一致（组织标准命令）：
+[GitLab CI](.gitlab-ci.yml) 引用 `xhyperium/workspace` 的 `governance-v1.0.1`。中央
+`rust.yml` 在合并请求和默认分支流水线中运行以下作业，镜像为 `rust:1.90.0-bookworm`：
 
 ```bash
+# cargo-fmt
 cargo fmt --all -- --check
-cargo clippy --workspace --all-targets --all-features -- -D warnings
-cargo test --workspace --all-features
+# cargo-clippy
+cargo clippy --locked --all-targets -- -D warnings
+# cargo-test
+cargo test --locked --all-targets
+# cargo-doc
+cargo doc --locked --no-deps --document-private-items
 ```
 
-doc / deny 书面暂缓声明（组织 `ci.md` §1：fmt + clippy + test 不可豁免，doc/deny 可由项目声明暂缓）：
+本仓 `.gitlab-ci.yml` 在流水线创建后运行以下作业，镜像为 `rust:1.88`，
+流水线默认变量为 `MSRV=1.88`：
 
-- `cargo doc --workspace --no-deps --all-features`：**暂缓**。本仓库为单 crate 库，文档质量已由
-  `#![deny(missing_docs)]` 与 doctest 覆盖；独立 doc 构建门禁待与 `cargo deny` 一并评估引入。
-- `deny.toml` 已建立，本地 `cargo deny check` 通过（2026-12-04）。是否纳入 CI 门禁另议。
+```bash
+# supply-chain
+cargo install cargo-deny --locked
+cargo deny check
+# msrv
+if [ "$MSRV" != "1.88" ]; then rustup toolchain install "$MSRV" --profile minimal; fi
+cargo +"$MSRV" check --all-features
+```
+
+中央 `governance.yml` 提供流水线阶段。其 `governance-contract` 和
+`governance-policy` 作业仅在 `xhyperium/workspace` 运行。
 
 热路径基准（离线，无需 TDengine 服务）：
 
