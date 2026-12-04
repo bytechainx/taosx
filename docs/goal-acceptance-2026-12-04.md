@@ -178,3 +178,46 @@
 - 按方案 A 恢复 `AGENTS.md` 基线 P0 门禁段，保留 doc 暂缓原文，仅更新 deny 本地实测。保留基线 GitHub 工作流引用是该方案的明确裁定，未以此确认远端 CI 执行。
 - 版本残留命令为 `git grep -nE '1\.0\.0|"1\.0"' -- ':!Cargo.lock' ':!CHANGELOG.md' ':!docs/goal-acceptance-2026-12-03.md'`。返工前 README 有一处当前版本陈述，已更新至 v1.1.0。冻结态退出 0，其余 27 处命中均为测试数据中的字符串数值，保留原样。CHANGELOG、旧验收记录和本节的历史检查命令有各自的历史用途。
 - P1 观察为 `pin-project-lite v0.2.17` yanked，以及批量读 AIDD 候选待人工复核。候选场景包括单项失败与关闭并行、超级表行数上限和读请求取消后仍下发。
+
+## 2026-12-05 补充收口（事项 #42）
+
+代码冻结提交为 `e390fac7cc2b35b7ccf90f070f6f91a7b51bf110`。GitLab CI 作业以本仓 `.gitlab-ci.yml` 和中央模板 `governance-v1.0.1` 为准。`Cargo.lock` 仅将 `pin-project-lite` 从 `0.2.17` 更新为 `0.2.19`。本节记录事项 #42 的实测结果，上面保留原验收记录。
+
+`ReadBatcher` 将已开始的批次交给独立 Tokio 任务。任务持有刷写锁，退出时由锁守卫释放并唤醒等待者。取消触发请求后，同批请求仍取得数据，`close()` 等待在途刷写排空后返回原有的 `ReadBatchReport`。Owner 于 2026-12-05 复核保留 AIDD-10、AIDD-11、AIDD-12，登记为 `ZoneCNH/2026-12-05`。
+
+### 离线与 MSRV
+
+在独立的 `taosx-item42-clean`、`taosx-item42-msrv`、`taosx-item42-cov` 和 `taosx-item42-mut` 目标目录运行。默认工具链为 Rust 1.99.0，MSRV 为 Rust 1.88.0。以下各项连续三轮退出码均为 `0 / 0 / 0`。
+
+| 命令 | 三轮结果 |
+| --- | --- |
+| `cargo fmt --check` | 通过 |
+| `cargo clippy --workspace --all-targets --all-features --locked --offline -- -D warnings` | 通过 |
+| `cargo +1.88.0 clippy --workspace --all-targets --all-features --locked --offline -- -D warnings` | 通过 |
+| `cargo +1.88.0 check --workspace --all-features --locked --offline` | 通过 |
+| `cargo test --workspace --all-features --locked --offline` | 每轮 243 通过、0 失败、3 个真连用例依原设置忽略 |
+| `cargo test --doc --all-features --locked --offline` | 每轮 2 通过 |
+| `RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --all-features --locked --offline` | 通过 |
+| `RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --document-private-items --all-features --locked --offline` | 通过 |
+| `cargo package --no-verify --locked --offline` | 每轮 0 条 yanked 告警 |
+| `cargo deny check` | 通告、依赖、许可证和来源均通过 |
+| `cargo bench --locked --offline --bench hot_path -- --quick` | 每轮完成 1000 次迭代 |
+| `CARGO_NET_OFFLINE=true node scripts/verify-e2e-coverage.mjs taosx --crate-dir <隔离树> --target-dir <独立覆盖率目录> --no-coverage --json` | 权威公开条目和清单均为 295，`ok=true` |
+
+### 稳定性、真连与 LLVM 覆盖率
+
+| 命令与配置 | 结果 |
+| --- | --- |
+| `cargo test --locked --offline --test batch_read` | 连续 5 轮退出 0 |
+| `cargo test --locked --offline --test tdd_contracts` | 连续 5 轮退出 0 |
+| `cargo test --locked --offline --test aidd_boundary` | 连续 5 轮各 12 通过、0 失败、0 忽略，退出码全为 0 |
+| 注入本机 `taosx.env` 后执行 `cargo test --locked --offline --test live_taos -- --ignored --test-threads=1` | WS 配置 2 通过、0 失败，退出 0 |
+| 注入本机 `taosx-rest.env` 后执行同一 `live_taos` 命令 | REST 配置 2 通过、0 失败，退出 0 |
+| 注入本机 `taosx.env` 后执行 `cargo test --locked --offline --test e2e_taos -- --include-ignored --test-threads=1` | 连续 3 轮各 1 通过、0 失败，退出码全为 0 |
+| 注入本机 `taosx.env` 后执行 `CARGO_NET_OFFLINE=true node scripts/verify-e2e-coverage.mjs taosx --crate-dir <隔离树> --target-dir <独立覆盖率目录> --json` | 退出 0，公开条目 295 = 295，公开函数执行覆盖 123/123，`uncovered=[]`，`ok=true` |
+
+### 取消安全最小语义变异
+
+在副本中仅将 `tokio::spawn(task).await` 托管边界改为直接等待 `task`。运行 `cargo test --locked --offline --test aidd_boundary aidd_12_cancel_flush_driver_does_not_strand_close`。变异后退出 `101`，同批等待者收到结果通道断开的 `Closed`，触发正常结果断言。恢复后相同命令退出 `0`，再执行完整 `aidd_boundary` 退出 `0`，12 个用例全部通过。
+
+本记录覆盖本地离线检查、指定真连环境和公开函数执行。服务凭据只在测试进程内注入。本步冻结为本地候选提交，发布、远端 CI 执行和合入仍按后续流程处理。
