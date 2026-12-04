@@ -1,19 +1,12 @@
 # GitLab CI — taosx（特性 034：中央模板接入）
-# fmt/clippy/test/doc 由 xhyperium/workspace 模板 governance-v1.0.1 提供；
+# fmt/clippy/test/doc 由 xhyperium/workspace 模板 governance-v2.0.1 提供；
 # 其余 job 保留本仓自有定义。模板版本 pin tag，升级走 MR 改 ref。
 include:
   - project: "xhyperium/workspace"
-    ref: "governance-v1.0.1"
+    ref: "governance-v2.0.1"
     file:
       - "/.gitlab/ci/templates/governance.yml"
       - "/.gitlab/ci/templates/rust.yml"
-
-workflow:
-  rules:
-    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "main"'
-    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
-    - if: '$CI_PIPELINE_SOURCE == "schedule"'
-    - if: '$CI_PIPELINE_SOURCE == "web" || $CI_PIPELINE_SOURCE == "trigger" || $CI_PIPELINE_SOURCE == "api"'
 
 variables:
   CARGO_TERM_COLOR: always
