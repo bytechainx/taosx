@@ -23,6 +23,9 @@
 
 ### 修正
 
+- 修复触发刷写的 `ReadBatcher::query` 取消时导致 `close()` 挂起、同批读中断的问题。
+- 将 `pin-project-lite` 锁定版本升级至 `0.2.19`。
+
 - `deny.toml` 新增 `RUSTSEC-2026-0543`（chrono 停维护）书面例外：本仓直接依赖，
   上游无安全升级；消除期限 2026-12-31。修复 GitLab `main` pipeline `supply-chain` job 失败。
 
