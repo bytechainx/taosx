@@ -80,6 +80,8 @@ struct Inner {
     config: ReadBatcherConfig,
     total_ok: usize,
     total_failed: usize,
+    #[cfg(test)]
+    panic_on_flush: bool,
 }
 
 /// 异步读批处理器。
@@ -106,6 +108,8 @@ impl ReadBatcher {
                 config,
                 total_ok: 0,
                 total_failed: 0,
+                #[cfg(test)]
+                panic_on_flush: false,
             })),
             flushing: Arc::new(AsyncMutex::new(())),
         }
@@ -274,6 +278,11 @@ impl ReadBatcher {
                     SeriesQuery::new(pending.table.clone(), pending.start_ns, pending.end_ns)
                 })
                 .collect::<Vec<_>>();
+            #[cfg(test)]
+            #[allow(clippy::panic)]
+            if std::mem::take(&mut lock_inner(&settlement.inner).panic_on_flush) {
+                panic!("注入 run_flush 后端异常");
+            }
             let outcomes = pool.query_series_batch(&queries).await;
             settlement.settle(outcomes)
         };
@@ -307,26 +316,29 @@ struct BatchSettlementGuard {
 impl BatchSettlementGuard {
     fn settle(mut self, outcomes: Vec<SeriesQueryOutcome>) -> ReadBatchReport {
         let taken = self.taken.take().unwrap_or_default();
-        let mut outcomes = outcomes.into_iter();
-        let mut guard = lock_inner(&self.inner);
-        let mut report = ReadBatchReport {
+        let ok = outcomes
+            .iter()
+            .take(taken.len())
+            .filter(|outcome| outcome.result.is_ok())
+            .count();
+        let report = ReadBatchReport {
             requests: taken.len(),
-            ..ReadBatchReport::default()
+            ok,
+            failed: taken.len() - ok,
         };
+        let mut guard = lock_inner(&self.inner);
+        guard.total_ok = guard.total_ok.saturating_add(report.ok);
+        guard.total_failed = guard.total_failed.saturating_add(report.failed);
+        guard.closed |= self.close;
+        // 回包可能在当前线程同步唤醒接收方，接收方可以再次读取统计。
+        drop(guard);
+        let mut outcomes = outcomes.into_iter();
         for pending in taken {
             let result = outcomes
                 .next()
                 .map_or_else(|| Err(interrupted_error()), |outcome| outcome.result);
-            if result.is_ok() {
-                report.ok += 1;
-            } else {
-                report.failed += 1;
-            }
             let _ = pending.reply.send(result);
         }
-        guard.total_ok = guard.total_ok.saturating_add(report.ok);
-        guard.total_failed = guard.total_failed.saturating_add(report.failed);
-        guard.closed |= self.close;
         report
     }
 }
@@ -337,6 +349,7 @@ impl Drop for BatchSettlementGuard {
             let mut guard = lock_inner(&self.inner);
             guard.total_failed = guard.total_failed.saturating_add(taken.len());
             guard.closed |= self.close;
+            drop(guard);
             for pending in taken {
                 let _ = pending.reply.send(Err(interrupted_error()));
             }
@@ -349,36 +362,95 @@ mod tests {
     use super::*;
     use crate::TaosConfig;
 
-    #[tokio::test]
-    async fn panic_settles_taken_reads_and_releases_flush_lock() {
-        let batcher = ReadBatcher::new(
+    use std::future::Future;
+    use std::pin::pin;
+    use std::task::{Context, Poll, Wake, Waker};
+
+    struct TotalsWaker {
+        batcher: Arc<ReadBatcher>,
+        observed: Mutex<Vec<Option<(usize, usize)>>>,
+    }
+
+    impl Wake for TotalsWaker {
+        fn wake(self: Arc<Self>) {
+            self.wake_by_ref();
+        }
+
+        fn wake_by_ref(self: &Arc<Self>) {
+            // 锁内回包回归时记录失败，让测试退出并报告断言。
+            let observed = if self.batcher.inner.try_lock().is_ok() {
+                let mut cx = Context::from_waker(Waker::noop());
+                match pin!(self.batcher.totals()).poll(&mut cx) {
+                    Poll::Ready(totals) => Some(totals),
+                    Poll::Pending => None,
+                }
+            } else {
+                None
+            };
+            self.observed.lock().expect("唤醒记录").push(observed);
+        }
+    }
+
+    fn reentrant_reader() -> (Arc<ReadBatcher>, Arc<TotalsWaker>) {
+        let batcher = Arc::new(ReadBatcher::new(
             TaosPool::new(TaosConfig::default()).expect("连接池"),
-            ReadBatcherConfig::default(),
-        );
-        let flush = Arc::clone(&batcher.flushing).lock_owned().await;
-        let (reply, received) = oneshot::channel();
-        let settlement = BatchSettlementGuard {
-            inner: Arc::clone(&batcher.inner),
-            taken: Some(vec![PendingRead {
-                table: "btc".into(),
-                start_ns: 0,
-                end_ns: 1,
-                reply,
-            }]),
-            close: false,
-        };
-        let task = tokio::spawn(async move {
-            let _flush = flush;
-            let _settlement = settlement;
-            tokio::task::yield_now().await;
-            panic!("注入刷写异常");
-        });
-        assert!(task.await.expect_err("刷写任务应异常退出").is_panic());
-        assert!(matches!(
-            received.await,
-            Ok(Err(TaosError::Unavailable(message))) if message == "ReadBatcher 刷写任务异常中止"
+            ReadBatcherConfig {
+                max_requests: 3,
+                flush_interval: Duration::from_secs(60),
+            },
         ));
-        assert_eq!(batcher.totals().await, (0, 1));
+        let reader = Arc::new(TotalsWaker {
+            batcher: Arc::clone(&batcher),
+            observed: Mutex::new(Vec::new()),
+        });
+        (batcher, reader)
+    }
+
+    #[tokio::test]
+    async fn settle_releases_state_lock_before_waking_query() {
+        let (batcher, reader) = reentrant_reader();
+        let waker = Waker::from(Arc::clone(&reader));
+        let mut query = pin!(batcher.query("btc", 2, 1));
+        assert!(query
+            .as_mut()
+            .poll(&mut Context::from_waker(&waker))
+            .is_pending());
+
+        let report = batcher.flush().await.expect("正常结算");
+        assert_eq!((report.requests, report.ok, report.failed), (1, 0, 1));
+        assert!(matches!(query.await, Err(TaosError::Invalid(_))));
+        assert_eq!(*reader.observed.lock().expect("唤醒记录"), [Some((0, 1))]);
+    }
+
+    #[tokio::test]
+    async fn run_flush_panic_settles_queries_and_releases_locks() {
+        let (batcher, reader) = reentrant_reader();
+        let waker = Waker::from(Arc::clone(&reader));
+        let mut first = pin!(batcher.query("btc", 0, 1));
+        let mut second = pin!(batcher.query("eth", 0, 1));
+        let mut cx = Context::from_waker(&waker);
+        assert!(first.as_mut().poll(&mut cx).is_pending());
+        assert!(second.as_mut().poll(&mut cx).is_pending());
+        assert_eq!(batcher.pending_len().await, 2);
+        lock_inner(&batcher.inner).panic_on_flush = true;
+
+        let flushed = batcher.flush().await;
+        for result in [
+            flushed.map(|_| ()),
+            first.await.map(|_| ()),
+            second.await.map(|_| ()),
+        ] {
+            assert!(matches!(
+                result,
+                Err(TaosError::Unavailable(message)) if message == "ReadBatcher 刷写任务异常中止"
+            ));
+        }
+        assert_eq!(batcher.totals().await, (0, 2));
+        assert_eq!(
+            *reader.observed.lock().expect("唤醒记录"),
+            [Some((0, 2)); 2]
+        );
+        assert_eq!(batcher.pending_len().await, 0);
         let report = tokio::time::timeout(Duration::from_secs(2), batcher.close())
             .await
             .expect("刷写锁应已释放")
@@ -388,9 +460,6 @@ mod tests {
 
     #[test]
     fn operations_without_runtime_do_not_change_state() {
-        use std::future::Future;
-        use std::task::{Context, Poll, Waker};
-
         let batcher = ReadBatcher::new(
             TaosPool::new(TaosConfig::default()).expect("连接池"),
             ReadBatcherConfig::default(),
