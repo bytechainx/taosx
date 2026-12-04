@@ -253,7 +253,7 @@ impl TaosPool {
         Ok(points)
     }
 
-    /// 批量区间读：对一组 [`SeriesQuery`] 并发执行 [`TaosPool::query_series`] 语义，
+    /// 批量区间读：对一组 [`crate::SeriesQuery`] 并发执行 [`TaosPool::query_series`] 语义，
     /// 结果按请求顺序逐项返回。
     ///
     /// - 并发上限由池 `max_in_flight` 信号量统一约束，无需调用方自行限流；

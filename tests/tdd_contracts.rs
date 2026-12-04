@@ -73,7 +73,7 @@ const SERIES_ROWS: &str = concat!(
 /// `query_stable_series` 成功响应：两行、分属两个 TBNAME。
 const STABLE_ROWS: &str = concat!(
     r#"{"code":0,"column_meta":[["ts","TIMESTAMP",8],["bid","NCHAR",64],["ask","NCHAR",64],["symbol","NCHAR",16],["TBNAME","VARCHAR",128]],"#,
-    r#""data":[[1700000000000,"1.0","1.1","BTC","ticks_s01"],[1700000001000,"2.0","2.1","ETH","ticks_s02"]],"rows":2}"#
+    r#""data":[[1700000000000,"2.0","2.1","ETH","ticks_s02"],[1700000001000,"1.0","1.1","BTC","ticks_s01"]],"rows":2}"#
 );
 
 /// 本地一次性 TDengine REST 桩：按序返回预设 body，并记录收到的请求文本。
@@ -466,13 +466,17 @@ fn is_retryable_classifies_taos_codes() {
 /// 入口 12：`TaosPool::query_series_batch` 按请求顺序逐项返回结果。
 #[tokio::test]
 async fn query_series_batch_preserves_order() {
-    // 单元素批次保证顺序 mock 确定性；多元素并发顺序由 tests/batch_read.rs 覆盖。
     let mock = spawn_taos_mock(vec![DESCRIBE_OK, SERIES_ROWS]).await;
     let pool = pool_for(mock.port);
-    let queries = [SeriesQuery::new("ticks", 0, i64::MAX)];
+    let queries = [
+        SeriesQuery::new("ticks", 0, i64::MAX),
+        SeriesQuery::new("invalid table", 0, i64::MAX),
+    ];
     let outcomes = pool.query_series_batch(&queries).await;
-    assert_eq!(outcomes.len(), 1);
+    assert_eq!(outcomes.len(), 2);
     assert_eq!(outcomes[0].table, "ticks");
+    assert_eq!(outcomes[1].table, "invalid table");
+    assert!(matches!(outcomes[1].result, Err(TaosError::Invalid(_))));
     let points = outcomes[0].result.as_ref().expect("批量读必须成功");
     assert_eq!(points.len(), 2);
     assert_eq!(points[0].tag_value, "BTC");
