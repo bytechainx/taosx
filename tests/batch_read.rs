@@ -379,3 +379,104 @@ async fn read_batcher_explicit_flush() {
 
     batcher.close().await.expect("close");
 }
+
+#[tokio::test]
+async fn dropped_close_finishes_after_inflight_flush() {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).await.expect("绑定桩");
+    let batcher = ReadBatcher::new(
+        pool_for(listener.local_addr().expect("桩地址").port()),
+        ReadBatcherConfig {
+            max_requests: 1,
+            flush_interval: Duration::from_secs(60),
+        },
+    );
+    let mut query = Box::pin(batcher.query("btc", 0, i64::MAX));
+    let (mut stream, _) = tokio::time::timeout(Duration::from_secs(3), async {
+        tokio::select! {
+            result = &mut query => panic!("桩应答前请求已完成：{result:?}"),
+            connection = listener.accept() => connection.expect("接收请求"),
+        }
+    })
+    .await
+    .expect("刷写应发出 SQL");
+    assert!(read_request(&mut stream).await.contains("DESCRIBE "));
+    let mut queued = Box::pin(batcher.query("queued", 0, i64::MAX));
+    assert!(futures_util::poll!(&mut queued).is_pending());
+    assert_eq!(batcher.pending_len().await, 1);
+    let mut close = Box::pin(batcher.close());
+    assert!(futures_util::poll!(&mut close).is_pending());
+    drop(close);
+
+    write_response(&mut stream, DESCRIBE_OK).await;
+    let (mut stream, _) = tokio::time::timeout(Duration::from_secs(3), listener.accept())
+        .await
+        .expect("SELECT 超时")
+        .expect("接收 SELECT");
+    assert!(read_request(&mut stream).await.contains("SELECT "));
+    write_response(&mut stream, &series_body(&[("BTC", 1, "1", "2")])).await;
+    assert_eq!(query.await.expect("同批请求成功")[0].tag_value, "BTC");
+
+    for (sql, body) in [
+        ("DESCRIBE `queued`", DESCRIBE_OK.to_owned()),
+        ("FROM `queued`", series_body(&[("BTC", 1, "1", "2")])),
+    ] {
+        let (mut stream, _) = tokio::time::timeout(Duration::from_secs(3), listener.accept())
+            .await
+            .expect("取消关闭等待后仍应排空队列")
+            .expect("接收待发请求");
+        assert!(read_request(&mut stream).await.contains(sql));
+        write_response(&mut stream, &body).await;
+    }
+    assert_eq!(queued.await.expect("待发请求成功")[0].tag_value, "BTC");
+    assert_eq!(batcher.totals().await, (2, 0));
+
+    tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            if matches!(batcher.flush().await, Err(TaosError::Closed(_))) {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("取消关闭等待后仍应完成关闭");
+    assert_eq!(batcher.pending_len().await, 0);
+}
+
+#[tokio::test]
+async fn dropped_only_waiter_is_flushed_by_window() {
+    let (port, requests) = spawn_classifier(|sql| {
+        if sql.contains("DESCRIBE ") {
+            DESCRIBE_OK.to_owned()
+        } else {
+            series_body(&[("BTC", 1, "1", "2")])
+        }
+    })
+    .await;
+    let batcher = ReadBatcher::new(
+        pool_for(port),
+        ReadBatcherConfig {
+            max_requests: 2,
+            flush_interval: Duration::from_millis(50),
+        },
+    );
+    let mut query = Box::pin(batcher.query("btc", 0, i64::MAX));
+    assert!(futures_util::poll!(&mut query).is_pending());
+    assert_eq!(batcher.pending_len().await, 1);
+    drop(query);
+
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while batcher.totals().await == (0, 0) {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("窗口任务应自行完成刷写");
+    assert!(requests
+        .lock()
+        .expect("SQL 记录")
+        .iter()
+        .any(|sql| { sql.contains("SELECT ") && sql.contains("FROM `btc`") }));
+    assert_eq!(batcher.totals().await, (1, 0));
+    assert_eq!(batcher.pending_len().await, 0);
+}

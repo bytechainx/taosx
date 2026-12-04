@@ -534,27 +534,36 @@ mod batch_read_boundaries {
         assert_eq!(batcher.pending_len().await, 1);
 
         let mut driver = Box::pin(batcher.query("driver", 0, i64::MAX));
-        let (stream, sql) = tokio::select! {
-            result = &mut driver => panic!("桩未应答前，触发刷写的请求不应完成：{result:?}"),
-            connection = accept_sql(&listener) => connection,
-        };
-        assert!(sql.starts_with("DESCRIBE "), "{sql}");
-        let mut close = Box::pin(batcher.close());
-        assert!(poll!(&mut close).is_pending(), "关闭应等待刷写驱动者");
-        reply_sql(stream, SCHEMA).await;
-        drop(driver);
-
-        let server = async {
+        let hold_last_select = async {
+            let mut select_count = 0;
             loop {
                 let (stream, sql) = accept_sql(&listener).await;
                 if sql.starts_with("DESCRIBE ") {
                     reply_sql(stream, SCHEMA).await;
                 } else {
                     assert!(sql.starts_with("SELECT "), "{sql}");
+                    select_count += 1;
+                    if select_count == 2 {
+                        break stream;
+                    }
                     reply_sql(stream, SERIES).await;
                 }
             }
         };
+        let last_select = tokio::select! {
+            result = &mut driver => panic!("桩未应答前，触发刷写的请求不应完成：{result:?}"),
+            stream = hold_last_select => stream,
+        };
+        let mut close = Box::pin(batcher.close());
+        assert!(poll!(&mut close).is_pending(), "关闭应等待在途刷写");
+        drop(driver);
+        tokio::task::yield_now().await;
+        assert!(
+            poll!(&mut close).is_pending(),
+            "取消刷写驱动者后，关闭仍应等待最后一个 SELECT 响应"
+        );
+        reply_sql(last_select, SERIES).await;
+
         let completion = async {
             let (closed, remaining) = tokio::join!(
                 timeout(Duration::from_secs(3), close),
@@ -570,10 +579,7 @@ mod batch_read_boundaries {
             assert_eq!(points[0].tag_value, "BTC");
             assert_eq!(points[0].timestamp_ns, 1_000_000);
         };
-        tokio::select! {
-            () = completion => {}
-            () = server => unreachable!("本地桩由调用方停止"),
-        }
+        completion.await;
         assert_eq!(batcher.pending_len().await, 0);
         assert_eq!(batcher.totals().await, (2, 0));
         assert_eq!(pool.stats().in_flight, 0);
