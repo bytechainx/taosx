@@ -262,3 +262,32 @@
 独立副本将刷写任务由 `handle.spawn(task).await` 改为直接 `task.await`。目标 AIDD-12 用例退出 101，失败断言为「取消刷写驱动者后，关闭仍应等待最后一个 SELECT 响应」。恢复源码后，目标用例退出 0，1 项通过。随后完整 `aidd_boundary` 退出 0，12 项通过。
 
 旧登记 9 条、本轮前已复核的登记 3 条均保留。相对基线的锁定文件差异仍仅涉及 `pin-project-lite 0.2.19`。本记录的验证绑定本地候选提交。
+
+## 2026-12-05 第二轮盲审返工复验（事项 #42）
+
+代码冻结提交为 `28742decc359ad1e86db99fe1e0af6a54365cd9c`。
+
+### 回归与故障注入
+
+- `settle_releases_state_lock_before_waking_query` 通过。正常结算提交统计并释放状态锁后回包。自定义 `Waker` 在唤醒时同步调用 `totals()`，读到 `(0, 1)`，等待者收到该次无效区间查询的 `Invalid`。
+- `run_flush_panic_settles_queries_and_releases_locks` 通过。两项真实 `query()` 入队后由显式 `flush()` 启动真实托管任务。仅测试构建在出队并安装守卫后注入 panic。显式 `flush()` 和两名等待者均收到 `Unavailable`，两次唤醒同步读到 `(0, 2)`，待发数为 0，后续关闭成功。
+- `cargo test --locked --offline --lib read_batch::tests -- --nocapture` 退出 0，3 通过、0 失败。测试用 `Waker` 先探测状态锁，在持锁回包回归时记录失败，让测试能通过断言退出。
+
+### 门禁、稳定性与真连
+
+沿用上一节的命令参数，在独立 `clean`、`msrv`、`cov`、`mut` 目标目录复验。默认 Rust 1.99.0，MSRV 1.88.0。12 项门禁均退出 0。
+
+| 检查 | 实测 |
+| --- | --- |
+| fmt，双工具链 Clippy 与 check | 5 项均通过 |
+| doctest，公开及私有 rustdoc | doctest 2 通过，两个 rustdoc 均启用 `-D warnings` |
+| 离线打包、deny、热路径基准 | 打包 0 条 yanked 告警。deny 四类检查均通过，基准完成 1000 次迭代 |
+| 静态公开面 | 权威与清单均为 295，公开函数 123 项，`ok=true` |
+| 离线全套 ×3 | 每轮 248 通过、0 失败，3 个真连用例依设置忽略 |
+| `batch_read`、`tdd_contracts`、`aidd_boundary` 各 ×5 | 每轮分别 10、14、12 通过，0 失败、0 忽略 |
+| `live_taos` WS、REST 与 `e2e_taos` | WS 与 REST 各 2/2，E2E 三轮各 1/1 |
+| 完整 LLVM 覆盖 | 123/123，`uncovered=[]`，`ok=true` |
+
+### 独立语义变异
+
+独立副本取消刷写任务托管后，AIDD-12 退出 101，命中最后一个 `SELECT` 响应放行前的关闭等待断言。恢复后目标用例和 AIDD 全集均退出 0。移除两处回包前的锁释放后，正常结算和 panic 结算两个同步回读测试均按预期失败，退出 101。恢复后三个读批处理单元测试全部通过，退出 0。
