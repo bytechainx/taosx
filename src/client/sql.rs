@@ -7,7 +7,7 @@ use std::fmt::Write as _;
 
 use crate::config::{TsPrecision, HARD_MAX_BATCH_BYTES, HARD_MAX_BATCH_ROWS, MAX_IDENT_BYTES};
 use crate::error::{TaosError, TaosResult};
-use crate::point::TaosPoint;
+use crate::point::{TaosMetricPoint, TaosPoint};
 
 /// 多子表 INSERT 前缀。
 pub(super) const INSERT_PREFIX: &str = "INSERT INTO ";
@@ -200,9 +200,94 @@ pub(super) fn encode_timestamp(timestamp_ns: i64, precision: TsPrecision) -> Tao
     Ok(stored)
 }
 
+/// 构造通用运行时运维指标超级表的建表 SQL（`CREATE STABLE IF NOT EXISTS`）。
+///
+/// 仅用于通用运行时监控指标，与行情 [`crate::TaosPool::ensure_stable`] 路径隔离，
+/// 不涉及 `macro_data` 行情或观测数据。
+pub fn create_runtime_metrics_stable_sql(supertable: &str) -> TaosResult<String> {
+    validate_stable_ident(supertable)?;
+    Ok(format!(
+        "CREATE STABLE IF NOT EXISTS `{supertable}` (\
+           ts TIMESTAMP, metric_name NCHAR(128), metric_value DOUBLE, labels_json NCHAR(1024)\
+         ) TAGS (component NCHAR(64), source_id NCHAR(64))"
+    ))
+}
+
+/// 构造单条通用运行时运维指标写入 SQL（纯函数，含严格标识符校验、有限值检查与 SQL 转义）。
+///
+/// 仅用于通用运行时监控指标，不改变 [`TaosPoint`] 或 [`crate::WriteBatcher`] 行情写入路径。
+pub fn format_metric_insert_sql(point: &TaosMetricPoint) -> TaosResult<String> {
+    validate_stable_ident(&point.supertable)?;
+    validate_ident(&point.subtable)?;
+    if point.metric_name.trim().is_empty() {
+        return Err(TaosError::Invalid("metric_name 不能为空".to_owned()));
+    }
+    if !point.value.is_finite() {
+        return Err(TaosError::Invalid(
+            "metric value 必须为有限浮点数（禁止 NaN/Inf）".to_owned(),
+        ));
+    }
+    let normalized_value = if point.value == 0.0 { 0.0 } else { point.value };
+    let component = escape_metric_literal(&point.component);
+    let source_id = escape_metric_literal(&point.source_id);
+    let metric_name = escape_metric_literal(&point.metric_name);
+    let labels_json = escape_metric_literal(&point.labels_json);
+    Ok(format!(
+        "INSERT INTO `{}` USING `{}` TAGS ('{}', '{}') VALUES ({}, '{}', {}, '{}')",
+        point.subtable,
+        point.supertable,
+        component,
+        source_id,
+        point.ts_ms,
+        metric_name,
+        normalized_value,
+        labels_json,
+    ))
+}
+
+/// 对通用运维指标字符串字面量做严格 SQL 转义（`\`、`'`、NUL、换行、制表及其他控制字符）。
+fn escape_metric_literal(value: &str) -> String {
+    let mut escaped = String::with_capacity(value.len());
+    for ch in value.chars() {
+        match ch {
+            '\\' => escaped.push_str("\\\\"),
+            '\'' => escaped.push_str("\\'"),
+            '\0' => escaped.push_str("\\0"),
+            '\n' => escaped.push_str("\\n"),
+            '\r' => escaped.push_str("\\r"),
+            '\t' => escaped.push_str("\\t"),
+            c if c.is_control() => {
+                // 其余 ASCII/Unicode 控制字符统一转为十六进制转义序列，避免原始控制符进入 SQL。
+                let _ = write!(&mut escaped, "\\x{:02x}", c as u32);
+            }
+            c => escaped.push(c),
+        }
+    }
+    escaped
+}
+
 #[cfg(test)]
 mod tests {
-    use super::escape_str;
+    use super::{
+        create_runtime_metrics_stable_sql, escape_str, format_metric_insert_sql,
+        MAX_STABLE_NAME_BYTES,
+    };
+    use crate::config::MAX_IDENT_BYTES;
+    use crate::error::TaosError;
+    use crate::point::TaosMetricPoint;
+
+    fn sample_metric() -> TaosMetricPoint {
+        TaosMetricPoint {
+            ts_ms: 1_700_000_000_123,
+            supertable: "runtime_metrics".to_owned(),
+            subtable: "runtime_metrics_worker_1".to_owned(),
+            metric_name: "queue_depth".to_owned(),
+            value: 12.5,
+            labels_json: r#"{"region":"cn"}"#.to_owned(),
+            component: "worker".to_owned(),
+            source_id: "src_1".to_owned(),
+        }
+    }
 
     #[test]
     fn plain_text_passes_through() {
@@ -225,5 +310,100 @@ mod tests {
         assert_eq!(escape_str("a\0b"), "a\\0b");
         assert_eq!(escape_str("\0"), "\\0");
         assert_eq!(escape_str("\0'\\"), "\\0\\'\\\\");
+    }
+
+    #[test]
+    fn metric_insert_sql_escapes_quotes_backslashes_and_control_chars() {
+        let mut metric = sample_metric();
+        metric.metric_name = "lat'ency\\ms\n\r\t\0\x07".to_owned();
+        metric.labels_json = "{\"msg\":\"a'b\\\\c\\n\x1b\"}".to_owned();
+        metric.component = "comp'\\1\n".to_owned();
+        metric.source_id = "src\r\t\0id".to_owned();
+        metric.value = -0.0;
+
+        let sql = format_metric_insert_sql(&metric).expect("合法指标必须成功格式化");
+        assert!(
+            !sql.chars().any(char::is_control),
+            "生成的 SQL 不得包含任何原始控制字符: {sql}"
+        );
+        assert!(sql.contains("INSERT INTO `runtime_metrics_worker_1` USING `runtime_metrics`"));
+        assert!(
+            sql.contains(r"TAGS ('comp\'\\1\n', 'src\r\t\0id')"),
+            "{sql}"
+        );
+        assert!(
+            sql.contains(r"VALUES (1700000000123, 'lat\'ency\\ms\n\r\t\0\x07', 0, "),
+            "{sql}"
+        );
+        assert!(sql.contains(r"\x1b"), "{sql}");
+    }
+
+    #[test]
+    fn metric_insert_sql_rejects_nan_inf_and_empty_name() {
+        for bad_value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let mut metric = sample_metric();
+            metric.value = bad_value;
+            let err = format_metric_insert_sql(&metric).expect_err("NaN/Inf 必须拒绝");
+            assert!(matches!(err, TaosError::Invalid(_)), "{err:?}");
+        }
+
+        let mut empty_name = sample_metric();
+        empty_name.metric_name = "   ".to_owned();
+        let err = format_metric_insert_sql(&empty_name).expect_err("空 metric_name 必须拒绝");
+        assert!(matches!(err, TaosError::Invalid(_)));
+    }
+
+    #[test]
+    fn metric_sql_validates_supertable_and_subtable_identifiers() {
+        for bad in [
+            "",
+            "1bad",
+            "db.table",
+            "bad-name",
+            "a; DROP TABLE x",
+            &"a".repeat(MAX_STABLE_NAME_BYTES + 1),
+        ] {
+            let mut metric = sample_metric();
+            metric.supertable = bad.to_owned();
+            assert!(
+                matches!(
+                    format_metric_insert_sql(&metric),
+                    Err(TaosError::Invalid(_))
+                ),
+                "非法 supertable 必须拒绝: {bad}"
+            );
+            assert!(
+                matches!(
+                    create_runtime_metrics_stable_sql(bad),
+                    Err(TaosError::Invalid(_))
+                ),
+                "建表 SQL 非法 supertable 必须拒绝: {bad}"
+            );
+        }
+
+        for bad in [
+            "",
+            "1sub",
+            "db.sub",
+            "sub-name",
+            "sub;drop",
+            &"b".repeat(MAX_IDENT_BYTES + 1),
+        ] {
+            let mut metric = sample_metric();
+            metric.subtable = bad.to_owned();
+            assert!(
+                matches!(
+                    format_metric_insert_sql(&metric),
+                    Err(TaosError::Invalid(_))
+                ),
+                "非法 subtable 必须拒绝: {bad}"
+            );
+        }
+
+        let stable_sql = create_runtime_metrics_stable_sql("runtime_metrics")
+            .expect("合法 supertable 建表 SQL 必须成功");
+        assert!(stable_sql.starts_with("CREATE STABLE IF NOT EXISTS `runtime_metrics`"));
+        assert!(stable_sql.contains("metric_value DOUBLE"));
+        assert!(stable_sql.contains("TAGS (component NCHAR(64), source_id NCHAR(64))"));
     }
 }

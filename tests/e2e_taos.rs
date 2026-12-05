@@ -46,14 +46,15 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use futures_util::{FutureExt as _, StreamExt};
 use taosx::{
-    build_insert_sql_chunks, build_native_ws_url, connect_native_ws, exec_sql_ws, exec_sql_ws_rows,
+    build_insert_sql_chunks, build_native_ws_url, connect_native_ws,
+    create_runtime_metrics_stable_sql, exec_sql_ws, exec_sql_ws_rows, format_metric_insert_sql,
     probe_native_tcp, to_native_grid, validate_mode, ws_probe_totals, BatchWritePartialError,
     BatchWriteReport, BatcherCloseError, BatcherCloseReport, GridWindow, ReadBatchReport,
     ReadBatcher, ReadBatcherConfig, RetryPolicy, SeriesQuery, TaosClient, TaosConfig,
-    TaosConfigBuilder, TaosError, TaosExecResult, TaosHealth, TaosMetricsSnapshot, TaosPoint,
-    TaosPool, TaosPoolStats, TaosQueryStream, TaosResult, TransportMode, TsPrecision, WriteBatcher,
-    WriteBatcherConfig, WsQueryResult, WsValue, DEFAULT_DATABASE, DEFAULT_HOST, DEFAULT_PORT,
-    DEFAULT_USER, ENV_ACQUIRE_TIMEOUT_MS, ENV_BATCH_MAX_BYTES, ENV_BATCH_MAX_ROWS,
+    TaosConfigBuilder, TaosError, TaosExecResult, TaosHealth, TaosMetricPoint, TaosMetricsSnapshot,
+    TaosPoint, TaosPool, TaosPoolStats, TaosQueryStream, TaosResult, TransportMode, TsPrecision,
+    WriteBatcher, WriteBatcherConfig, WsQueryResult, WsValue, DEFAULT_DATABASE, DEFAULT_HOST,
+    DEFAULT_PORT, DEFAULT_USER, ENV_ACQUIRE_TIMEOUT_MS, ENV_BATCH_MAX_BYTES, ENV_BATCH_MAX_ROWS,
     ENV_CLOSE_TIMEOUT_MS, ENV_DATABASE, ENV_HOST, ENV_HOSTS, ENV_MAX_IN_FLIGHT, ENV_MAX_QUERY_ROWS,
     ENV_MAX_RESPONSE_BYTES, ENV_PASSWORD, ENV_PORT, ENV_PRECISION, ENV_PREFIX, ENV_TIMEOUT_MS,
     ENV_TLS, ENV_TLS_CA_FILE, ENV_TRANSPORT, ENV_USER, ENV_WRITE_MAX_ATTEMPTS,
@@ -239,6 +240,15 @@ const E2E_MANIFEST: &[(&str, &str)] = &[
     ("field", "TaosPoint::timestamp_ns"),
     ("field", "TaosPoint::values"),
     ("fn", "TaosPoint::new"),
+    ("type", "TaosMetricPoint"),
+    ("field", "TaosMetricPoint::component"),
+    ("field", "TaosMetricPoint::labels_json"),
+    ("field", "TaosMetricPoint::metric_name"),
+    ("field", "TaosMetricPoint::source_id"),
+    ("field", "TaosMetricPoint::subtable"),
+    ("field", "TaosMetricPoint::supertable"),
+    ("field", "TaosMetricPoint::ts_ms"),
+    ("field", "TaosMetricPoint::value"),
     ("type", "TaosPool"),
     ("fn", "TaosPool::client"),
     ("fn", "TaosPool::close"),
@@ -247,6 +257,7 @@ const E2E_MANIFEST: &[(&str, &str)] = &[
     ("fn", "TaosPool::connect_from_env"),
     ("fn", "TaosPool::ensure_stable"),
     ("fn", "TaosPool::exec"),
+    ("fn", "TaosPool::exec_metric"),
     ("fn", "TaosPool::exec_sql_ws"),
     ("fn", "TaosPool::exec_sql_ws_rows"),
     ("fn", "TaosPool::health_check"),
@@ -352,6 +363,8 @@ const E2E_MANIFEST: &[(&str, &str)] = &[
     ("const", "HARD_MAX_TIMEOUT"),
     ("const", "HARD_MAX_WRITE_MAX_ATTEMPTS"),
     ("fn", "build_insert_sql_chunks"),
+    ("fn", "create_runtime_metrics_stable_sql"),
+    ("fn", "format_metric_insert_sql"),
     ("fn", "to_native_grid"),
     ("fn", "build_native_ws_url"),
     ("fn", "connect_native_ws"),
@@ -1009,6 +1022,54 @@ fn phase_value_types() {
     assert_eq!(tag_value, "tag");
     hit("field", "TaosPoint::values");
     assert_eq!(values, ["1.0".to_owned(), "1.1".to_owned()]);
+
+    // —— TaosMetricPoint：类型 + 8 字段 ——
+    hit("type", "TaosMetricPoint");
+    let metric_point = TaosMetricPoint {
+        ts_ms: 1_700_000_000_000,
+        supertable: "runtime_metrics".to_owned(),
+        subtable: "runtime_metrics_e2e".to_owned(),
+        metric_name: "ping_ms".to_owned(),
+        value: 1.5,
+        labels_json: "{}".to_owned(),
+        component: "e2e".to_owned(),
+        source_id: "local".to_owned(),
+    };
+    let TaosMetricPoint {
+        ts_ms,
+        supertable,
+        subtable,
+        metric_name,
+        value,
+        labels_json,
+        component,
+        source_id,
+    } = metric_point.clone();
+    hit("field", "TaosMetricPoint::ts_ms");
+    assert_eq!(ts_ms, 1_700_000_000_000);
+    hit("field", "TaosMetricPoint::supertable");
+    assert_eq!(supertable, "runtime_metrics");
+    hit("field", "TaosMetricPoint::subtable");
+    assert_eq!(subtable, "runtime_metrics_e2e");
+    hit("field", "TaosMetricPoint::metric_name");
+    assert_eq!(metric_name, "ping_ms");
+    hit("field", "TaosMetricPoint::value");
+    assert!((value - 1.5).abs() < f64::EPSILON);
+    hit("field", "TaosMetricPoint::labels_json");
+    assert_eq!(labels_json, "{}");
+    hit("field", "TaosMetricPoint::component");
+    assert_eq!(component, "e2e");
+    hit("field", "TaosMetricPoint::source_id");
+    assert_eq!(source_id, "local");
+
+    hit("fn", "create_runtime_metrics_stable_sql");
+    let stable_sql = create_runtime_metrics_stable_sql("runtime_metrics")
+        .expect("create_runtime_metrics_stable_sql 必须成功");
+    assert!(stable_sql.contains("CREATE STABLE IF NOT EXISTS"));
+    hit("fn", "format_metric_insert_sql");
+    let insert_metric_sql =
+        format_metric_insert_sql(&metric_point).expect("format_metric_insert_sql 必须成功");
+    assert!(insert_metric_sql.contains("INSERT INTO"));
 
     // —— TaosExecResult：类型 + 4 字段 ——
     hit("type", "TaosExecResult");
@@ -1726,6 +1787,29 @@ async fn data_plane(
         .exec(&format!("SELECT count(*) FROM `{stable}`"))
         .await
         .expect("exec 必须成功");
+    hit("fn", "TaosPool::exec_metric");
+    let metrics_stable = format!("{stable}_metrics");
+    pool.exec(
+        &create_runtime_metrics_stable_sql(&metrics_stable)
+            .expect("create_runtime_metrics_stable_sql 必须成功"),
+    )
+    .await
+    .expect("创建运维指标超级表必须成功");
+    pool.exec_metric(&TaosMetricPoint {
+        ts_ms: 1_700_000_000_000,
+        supertable: metrics_stable.clone(),
+        subtable: format!("{metrics_stable}_sub"),
+        metric_name: "e2e_ok".to_owned(),
+        value: 1.0,
+        labels_json: "{}".to_owned(),
+        component: "e2e".to_owned(),
+        source_id: "taosx".to_owned(),
+    })
+    .await
+    .expect("exec_metric 必须成功");
+    let _ = pool
+        .exec(&format!("DROP STABLE IF EXISTS `{metrics_stable}`"))
+        .await;
     hit("type", "TaosExecResult");
     let TaosExecResult {
         code,

@@ -32,8 +32,10 @@ mod sql;
 mod types;
 mod write;
 
-pub use sql::build_insert_sql_chunks;
 pub(crate) use sql::validate_chunk_hint;
+pub use sql::{
+    build_insert_sql_chunks, create_runtime_metrics_stable_sql, format_metric_insert_sql,
+};
 pub use types::{
     BatchWritePartialError, BatchWriteReport, SeriesQuery, SeriesQueryOutcome, StableSeriesGroup,
     TaosExecResult, TaosHealth, TaosPoolStats,
@@ -837,5 +839,40 @@ mod tests {
             !sql_body.contains("name='test_db'") || escaped == "test_db",
             "未转义的 database 名不得直接出现在 SQL 字面量中"
         );
+    }
+
+    #[tokio::test]
+    async fn exec_metric_formats_and_dispatches_via_exec() {
+        let port = serve_response(
+            "200 OK",
+            r#"{"code":0,"column_meta":[],"data":[],"rows":0}"#,
+            false,
+        )
+        .await;
+        let pool = pool_with_port(port);
+
+        let metric = crate::point::TaosMetricPoint {
+            ts_ms: 1_700_000_000_000,
+            supertable: "runtime_metrics".to_owned(),
+            subtable: "runtime_metrics_node_1".to_owned(),
+            metric_name: "cpu_usage".to_owned(),
+            value: 0.75,
+            labels_json: r#"{"host":"a"}"#.to_owned(),
+            component: "scheduler".to_owned(),
+            source_id: "node_1".to_owned(),
+        };
+        let result = pool
+            .exec_metric(&metric)
+            .await
+            .expect("exec_metric 必须成功");
+        assert_eq!(result.code, 0);
+
+        let mut bad = metric;
+        bad.value = f64::NAN;
+        let err = pool
+            .exec_metric(&bad)
+            .await
+            .expect_err("NaN 指标必须在发网前拒绝");
+        assert!(matches!(err, TaosError::Invalid(_)));
     }
 }
