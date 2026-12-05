@@ -249,6 +249,18 @@ impl TaosPool {
         self.exec_sql_raw(sql, true).await
     }
 
+    /// 将一条通用运行时运维指标写入 TDengine（格式化后委托 [`TaosPool::exec`]）。
+    ///
+    /// 仅用于通用运行时监控指标，不改变 [`crate::TaosPoint`] 或
+    /// [`crate::WriteBatcher`] 行情写入路径。
+    pub async fn exec_metric(
+        &self,
+        point: &crate::point::TaosMetricPoint,
+    ) -> TaosResult<TaosExecResult> {
+        let sql = super::sql::format_metric_insert_sql(point)?;
+        self.exec(&sql).await
+    }
+
     /// 执行只读查询 SQL（语义同 [`TaosPool::exec`]，便于调用方表达意图）。
     pub async fn query(&self, sql: &str) -> TaosResult<TaosExecResult> {
         self.exec(sql).await

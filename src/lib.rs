@@ -66,7 +66,8 @@
 //! - 配置： [`TaosConfig`]、[`TaosConfigBuilder`]、[`TransportMode`]、[`TsPrecision`]、
 //!   [`HARD_MAX_IN_FLIGHT`] 等硬上限常量
 //! - 错误： [`TaosError`]、[`TaosResult`]
-//! - 写入： [`TaosPoint`]、[`build_insert_sql_chunks`]、[`WriteBatcher`]、
+//! - 写入： [`TaosPoint`]、[`TaosMetricPoint`]、[`build_insert_sql_chunks`]、
+//!   [`create_runtime_metrics_stable_sql`]、[`format_metric_insert_sql`]、[`WriteBatcher`]、
 //!   [`WriteBatcherConfig`]、[`BatcherCloseReport`]、[`BatcherCloseError`]
 //! - 查询： [`TaosQueryStream`]
 //! - 可靠性： [`RetryPolicy`]
@@ -93,9 +94,9 @@ mod stream;
 
 pub use batcher::{BatcherCloseError, BatcherCloseReport, WriteBatcher, WriteBatcherConfig};
 pub use client::{
-    build_insert_sql_chunks, BatchWritePartialError, BatchWriteReport, SeriesQuery,
-    SeriesQueryOutcome, StableSeriesGroup, TaosClient, TaosExecResult, TaosHealth, TaosPool,
-    TaosPoolStats,
+    build_insert_sql_chunks, create_runtime_metrics_stable_sql, format_metric_insert_sql,
+    BatchWritePartialError, BatchWriteReport, SeriesQuery, SeriesQueryOutcome, StableSeriesGroup,
+    TaosClient, TaosExecResult, TaosHealth, TaosPool, TaosPoolStats,
 };
 pub use config::{
     to_native_grid, GridWindow, TaosConfig, TaosConfigBuilder, TransportMode, TsPrecision,
@@ -113,7 +114,7 @@ pub use native::{
     build_native_ws_url, connect_native_ws, exec_sql_ws, exec_sql_ws_rows, probe_native_tcp,
     validate_mode, WsQueryResult, WsValue,
 };
-pub use point::TaosPoint;
+pub use point::{TaosMetricPoint, TaosPoint};
 pub use read_batch::{ReadBatchReport, ReadBatcher, ReadBatcherConfig};
 pub use retry::RetryPolicy;
 pub use stream::TaosQueryStream;
