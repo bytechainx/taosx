@@ -35,6 +35,30 @@ impl TaosPoint {
     }
 }
 
+/// 通用运行时运维指标写入点（与行情 [`TaosPoint`] 及 [`crate::WriteBatcher`] 完全隔离）。
+///
+/// 仅用于通用运行时监控指标（不涉及 `macro_data` 行情或观测数据写入）；
+/// SQL 构造见 [`crate::format_metric_insert_sql`]。
+#[derive(Debug, Clone, PartialEq)]
+pub struct TaosMetricPoint {
+    /// 毫秒级 epoch 时间戳。
+    pub ts_ms: i64,
+    /// 目标超级表名（须通过标识符白名单校验）。
+    pub supertable: String,
+    /// 目标子表名（须通过标识符白名单校验）。
+    pub subtable: String,
+    /// 指标名称（非空）。
+    pub metric_name: String,
+    /// 指标数值（须为有限 `f64`，拒绝 `NaN` / `Inf`）。
+    pub value: f64,
+    /// JSON 编码标签字符串（写入前执行 SQL 字面量转义）。
+    pub labels_json: String,
+    /// 组件名（TAG）。
+    pub component: String,
+    /// 数据源或实例标识（TAG）。
+    pub source_id: String,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -57,5 +81,27 @@ mod tests {
         );
         let borrowed = TaosPoint::new("A", 1, "0.1", "0.2");
         assert_eq!(owned, borrowed);
+    }
+
+    #[test]
+    fn metric_point_keeps_runtime_fields() {
+        let metric = TaosMetricPoint {
+            ts_ms: 1_700_000_000_000,
+            supertable: "runtime_metrics".to_owned(),
+            subtable: "runtime_metrics_ingest".to_owned(),
+            metric_name: "ingest_latency_ms".to_owned(),
+            value: 12.5,
+            labels_json: r#"{"env":"prod"}"#.to_owned(),
+            component: "ingest".to_owned(),
+            source_id: "node_1".to_owned(),
+        };
+        assert_eq!(metric.ts_ms, 1_700_000_000_000);
+        assert_eq!(metric.supertable, "runtime_metrics");
+        assert_eq!(metric.subtable, "runtime_metrics_ingest");
+        assert_eq!(metric.metric_name, "ingest_latency_ms");
+        assert_eq!(metric.value, 12.5);
+        assert_eq!(metric.labels_json, r#"{"env":"prod"}"#);
+        assert_eq!(metric.component, "ingest");
+        assert_eq!(metric.source_id, "node_1");
     }
 }

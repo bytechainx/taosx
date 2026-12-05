@@ -9,14 +9,16 @@
 use std::time::Duration;
 
 use taosx::{
-    build_insert_sql_chunks, build_native_ws_url, connect_native_ws, exec_sql_ws, exec_sql_ws_rows,
+    build_insert_sql_chunks, build_native_ws_url, connect_native_ws,
+    create_runtime_metrics_stable_sql, exec_sql_ws, exec_sql_ws_rows, format_metric_insert_sql,
     probe_native_tcp, validate_mode, ws_probe_totals, BatchWritePartialError, BatchWriteReport,
     BatcherCloseError, BatcherCloseReport, ReadBatchReport, ReadBatcher, ReadBatcherConfig,
     RetryPolicy, SeriesQuery, SeriesQueryOutcome, StableSeriesGroup, TaosClient, TaosConfig,
-    TaosConfigBuilder, TaosError, TaosExecResult, TaosHealth, TaosMetricsSnapshot, TaosPoint,
-    TaosPool, TaosPoolStats, TaosQueryStream, TaosResult, TransportMode, TsPrecision, WriteBatcher,
-    WriteBatcherConfig, WsQueryResult, WsValue, HARD_MAX_BATCH_BYTES, HARD_MAX_BATCH_ROWS,
-    HARD_MAX_CLOSE_TIMEOUT, HARD_MAX_IN_FLIGHT, HARD_MAX_QUERY_ROWS, HARD_MAX_RESPONSE_BYTES,
+    TaosConfigBuilder, TaosError, TaosExecResult, TaosHealth, TaosMetricPoint, TaosMetricsSnapshot,
+    TaosPoint, TaosPool, TaosPoolStats, TaosQueryStream, TaosResult, TransportMode, TsPrecision,
+    WriteBatcher, WriteBatcherConfig, WsQueryResult, WsValue, HARD_MAX_BATCH_BYTES,
+    HARD_MAX_BATCH_ROWS, HARD_MAX_CLOSE_TIMEOUT, HARD_MAX_IN_FLIGHT, HARD_MAX_QUERY_ROWS,
+    HARD_MAX_RESPONSE_BYTES,
 };
 
 #[test]
@@ -34,6 +36,7 @@ fn public_types_are_send_and_sync() {
     assert_send_sync::<BatchWriteReport>();
     assert_send_sync::<BatchWritePartialError>();
     assert_send_sync::<TaosPoint>();
+    assert_send_sync::<TaosMetricPoint>();
     assert_send_sync::<WriteBatcher>();
     assert_send_sync::<WriteBatcherConfig>();
     assert_send_sync::<ReadBatcher>();
@@ -169,6 +172,8 @@ fn free_functions_are_reachable_from_crate_root() {
     let _ = exec_sql_ws_rows;
     let _ = probe_native_tcp;
     let _ = build_insert_sql_chunks;
+    let _ = create_runtime_metrics_stable_sql;
+    let _ = format_metric_insert_sql;
     let _ = ws_probe_totals;
 }
 
