@@ -7,8 +7,8 @@
 //! ## 触发与时延
 //!
 //! - 累积达到 `max_requests` 或最老请求已等待超过 `flush_interval` 时立即下发;
-//! - 每个 `query` future 自身以 `flush_interval` 为周期尝试下发,保证孤立请求
-//!   也不会无限等待(无需后台任务);
+//! - 每批首项启动独立窗口任务。窗口到期时等待刷写锁并下发;
+//! - 每次已开始的刷写由独立任务完成;
 //! - 显式 [`ReadBatcher::flush`] / [`ReadBatcher::close`] 立即排空。
 //!
 //! ## 失败语义
@@ -20,12 +20,14 @@
 //!   (读无副作用,重发安全)。
 
 use std::collections::VecDeque;
-use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
-use tokio::sync::{oneshot, Mutex, Notify};
+use tokio::runtime::Handle;
+use tokio::sync::{oneshot, watch, Mutex as AsyncMutex, OwnedMutexGuard};
+use tokio::time::Instant;
 
-use crate::client::{SeriesQuery, TaosPool};
+use crate::client::{SeriesQuery, SeriesQueryOutcome, TaosPool};
 use crate::error::{TaosError, TaosResult};
 use crate::point::TaosPoint;
 
@@ -63,40 +65,33 @@ struct PendingRead {
     table: String,
     start_ns: i64,
     end_ns: i64,
-    enqueued: Instant,
     reply: oneshot::Sender<TaosResult<Vec<TaosPoint>>>,
 }
 
-/// `run_flush` 的内部结果。
-enum FlushStep {
-    /// 实际完成一次下发。
-    Done(ReadBatchReport),
-    /// 另一刷写正在进行。
-    Busy,
-    /// 无待发请求。
-    Empty,
-}
+type CloseCompletion = watch::Receiver<Option<Result<ReadBatchReport, ()>>>;
 
 /// 读批处理器可变状态。
 struct Inner {
     pending: VecDeque<PendingRead>,
-    /// 刷写进行中(防止并发下发)。
-    flushing: bool,
-    /// `close()` 已开始:拒绝新 `query`,允许在途排空。
-    closing: bool,
+    window: Option<oneshot::Sender<()>>,
+    closing: Option<CloseCompletion>,
     /// `close()` 完成:全部入口拒绝。
     closed: bool,
     config: ReadBatcherConfig,
     total_ok: usize,
     total_failed: usize,
+    #[cfg(test)]
+    panic_on_flush: bool,
 }
 
 /// 异步读批处理器。
+///
+/// `query()`、`flush()` 和 `close()` 需要启用了时间驱动的 Tokio 运行时上下文。
+/// 运行时整体关闭会中止托管后台任务。
 pub struct ReadBatcher {
     pool: TaosPool,
     inner: Arc<Mutex<Inner>>,
-    /// 刷写完成通知(供 `flush` / `close` 等待在途刷写)。
-    flushed: Notify,
+    flushing: Arc<AsyncMutex<()>>,
 }
 
 impl ReadBatcher {
@@ -107,14 +102,16 @@ impl ReadBatcher {
             pool,
             inner: Arc::new(Mutex::new(Inner {
                 pending: VecDeque::with_capacity(config.max_requests.min(256)),
-                flushing: false,
-                closing: false,
+                window: None,
+                closing: None,
                 closed: false,
                 config,
                 total_ok: 0,
                 total_failed: 0,
+                #[cfg(test)]
+                panic_on_flush: false,
             })),
-            flushed: Notify::new(),
+            flushing: Arc::new(AsyncMutex::new(())),
         }
     }
 
@@ -122,8 +119,8 @@ impl ReadBatcher {
     ///
     /// # Cancellation
     ///
-    /// 调用方取消本 future 后,请求仍会留在待发队列并随窗口下发;结果发送失败
-    /// 被静默忽略(读无副作用)。需要「取消即撤单」语义的调用方应直接使用
+    /// 取消后,待发请求仍会随窗口下发,已开始的刷写会继续完成。
+    /// 结果发送失败被静默忽略。需要「取消即撤单」语义的调用方应直接使用
     /// [`crate::TaosPool::query_series`]。
     pub async fn query(
         &self,
@@ -131,159 +128,364 @@ impl ReadBatcher {
         start_ns: i64,
         end_ns: i64,
     ) -> TaosResult<Vec<TaosPoint>> {
-        let (reply, mut received) = oneshot::channel();
-        let (should_flush, interval) = {
-            let mut guard = self.inner.lock().await;
-            if guard.closed || guard.closing {
-                return Err(TaosError::Closed("ReadBatcher 已关闭".to_owned()));
-            }
-            guard.pending.push_back(PendingRead {
-                table: table.to_owned(),
-                start_ns,
-                end_ns,
-                enqueued: Instant::now(),
-                reply,
-            });
-            let count = guard.pending.len();
-            let stale = guard
-                .pending
-                .front()
-                .map(|pending| pending.enqueued.elapsed() >= guard.config.flush_interval)
-                .unwrap_or(false);
-            let threshold = guard.config.max_requests.max(1);
-            (count >= threshold || stale, guard.config.flush_interval)
-        };
-        if should_flush {
-            let _ = self.run_flush().await;
-        }
-        let poll_interval = interval.max(Duration::from_millis(1));
-        loop {
-            tokio::select! {
-                result = &mut received => {
-                    return result.unwrap_or_else(|_| {
-                        Err(TaosError::Closed("ReadBatcher 已关闭(结果通道断开)".to_owned()))
-                    });
+        let handle = runtime_handle()?;
+        let (reply, received) = oneshot::channel();
+        let flush =
+            {
+                let mut guard = lock_inner(&self.inner);
+                if guard.closing.is_some() {
+                    return Err(closed_error());
                 }
-                _ = tokio::time::sleep(poll_interval) => {
-                    let _ = self.run_flush().await;
+                guard.pending.push_back(PendingRead {
+                    table: table.to_owned(),
+                    start_ns,
+                    end_ns,
+                    reply,
+                });
+                let flush = if guard.pending.len() >= guard.config.max_requests.max(1) {
+                    Arc::clone(&self.flushing).try_lock_owned().ok()
+                } else {
+                    None
+                };
+                if flush.is_none() && guard.window.is_none() {
+                    let started = Instant::now();
+                    let interval = guard.config.flush_interval.max(Duration::from_millis(1));
+                    let (cancel, mut cancelled) = oneshot::channel();
+                    guard.window = Some(cancel);
+                    let batcher = self.task_context();
+                    let timer_handle = handle.clone();
+                    handle.spawn(async move {
+                    let flush = tokio::select! {
+                        biased;
+                        _ = &mut cancelled => return,
+                        flush = async {
+                            tokio::time::sleep(interval.saturating_sub(started.elapsed())).await;
+                            Arc::clone(&batcher.flushing).lock_owned().await
+                        } => flush,
+                    };
+                    // 前一刷写可能在取消信号与获取锁的两次轮询之间排空旧批次。
+                    if matches!(cancelled.try_recv(), Err(oneshot::error::TryRecvError::Empty)) {
+                        let _ = batcher.run_flush(&timer_handle, flush, false).await;
+                    }
+                });
                 }
-            }
+                flush
+            };
+        if let Some(flush) = flush {
+            let _ = self.run_flush(&handle, flush, false).await;
         }
+        received
+            .await
+            .unwrap_or_else(|_| Err(TaosError::Closed("ReadBatcher 已关闭(结果通道断开)".into())))
     }
 
     /// 立即排空待发队列;无待发返回空报告,另一刷写进行中时等待其完成后重试。
     ///
     /// `close()` 进行中(尚未置 `closed`)仍允许排空;`closed` 后返回 `Closed`。
     pub async fn flush(&self) -> TaosResult<ReadBatchReport> {
-        loop {
-            match self.run_flush().await? {
-                FlushStep::Done(report) => return Ok(report),
-                FlushStep::Empty => return Ok(ReadBatchReport::default()),
-                FlushStep::Busy => {
-                    // 先注册等待再复查标志，避免在检查与注册之间错过唤醒。
-                    let notified = self.flushed.notified();
-                    tokio::pin!(notified);
-                    notified.as_mut().enable();
-                    if self.inner.lock().await.flushing {
-                        notified.await;
-                    }
-                }
-            }
-        }
+        let handle = runtime_handle()?;
+        let flush = Arc::clone(&self.flushing).lock_owned().await;
+        self.run_flush(&handle, flush, false).await
     }
 
     /// 排空并关闭:在途刷写完成后对剩余待发做最后一次下发,随后拒绝新 `query`。
     ///
-    /// 已 `close` 时重复调用返回空报告。
+    /// 取消等待不会中止排空。关闭进行中的调用共享同一结果，关闭完成后返回空报告。
     pub async fn close(&self) -> TaosResult<ReadBatchReport> {
-        {
-            let mut guard = self.inner.lock().await;
+        let handle = runtime_handle()?;
+        let mut completion = {
+            let mut guard = lock_inner(&self.inner);
             if guard.closed {
                 return Ok(ReadBatchReport::default());
             }
-            guard.closing = true;
-        }
-        // 等在途刷写落地;closing 不阻止 run_flush,只阻止新 query 注册。
-        // 先注册等待再复查标志,避免错过唤醒(与 pool.close 的 drained 同款模式)。
-        loop {
-            let notified = self.flushed.notified();
-            tokio::pin!(notified);
-            notified.as_mut().enable();
-            if !self.inner.lock().await.flushing {
-                break;
-            }
-            notified.await;
-        }
-        let report = match self.run_flush().await? {
-            FlushStep::Done(report) => report,
-            FlushStep::Empty | FlushStep::Busy => ReadBatchReport::default(),
+            guard
+                .closing
+                .get_or_insert_with(|| {
+                    let (done, completion) = watch::channel(None);
+                    let batcher = self.task_context();
+                    let close_handle = handle.clone();
+                    handle.spawn(async move {
+                        let flush = Arc::clone(&batcher.flushing).lock_owned().await;
+                        let result = batcher.run_flush(&close_handle, flush, true).await;
+                        done.send_replace(Some(result.map_err(|_| ())));
+                    });
+                    completion
+                })
+                .clone()
         };
-        self.inner.lock().await.closed = true;
-        Ok(report)
+        let result = *completion
+            .wait_for(Option::is_some)
+            .await
+            .map_err(|_| interrupted_error())?;
+        result
+            .ok_or_else(interrupted_error)?
+            .map_err(|()| interrupted_error())
     }
 
     /// 当前待发请求数。
     pub async fn pending_len(&self) -> usize {
-        self.inner.lock().await.pending.len()
+        lock_inner(&self.inner).pending.len()
     }
 
     /// 会话累计 `(ok, failed)` 请求数。
     pub async fn totals(&self) -> (usize, usize) {
-        let guard = self.inner.lock().await;
+        let guard = lock_inner(&self.inner);
         (guard.total_ok, guard.total_failed)
     }
 
-    /// 尝试执行一次合并下发。
-    ///
-    /// `closed` 时拒绝;`closing` 不阻止——关闭路径依赖它完成最后排空。
-    async fn run_flush(&self) -> TaosResult<FlushStep> {
+    fn task_context(&self) -> Self {
+        Self {
+            pool: self.pool.clone(),
+            inner: Arc::clone(&self.inner),
+            flushing: Arc::clone(&self.flushing),
+        }
+    }
+
+    async fn run_flush(
+        &self,
+        handle: &Handle,
+        flush: OwnedMutexGuard<()>,
+        close: bool,
+    ) -> TaosResult<ReadBatchReport> {
         let taken = {
-            let mut guard = self.inner.lock().await;
+            let mut guard = lock_inner(&self.inner);
             if guard.closed {
-                return Err(TaosError::Closed("ReadBatcher 已关闭".to_owned()));
-            }
-            if guard.flushing {
-                return Ok(FlushStep::Busy);
+                return Err(closed_error());
             }
             if guard.pending.is_empty() {
-                return Ok(FlushStep::Empty);
+                guard.closed |= close;
+                return Ok(ReadBatchReport::default());
             }
-            guard.flushing = true;
-            guard.pending.drain(..).collect::<Vec<_>>()
+            // 丢弃发送端，取消旧批次的窗口，包含还在等待刷写锁的窗口任务。
+            guard.window = None;
+            guard.pending.drain(..).collect()
         };
 
-        let queries: Vec<SeriesQuery> = taken
+        let settlement = BatchSettlementGuard {
+            inner: Arc::clone(&self.inner),
+            taken: Some(taken),
+            close,
+        };
+        let pool = self.pool.clone();
+        let task = async move {
+            let _flush = flush;
+            let settlement = settlement;
+            let queries = settlement
+                .taken
+                .iter()
+                .flatten()
+                .map(|pending| {
+                    SeriesQuery::new(pending.table.clone(), pending.start_ns, pending.end_ns)
+                })
+                .collect::<Vec<_>>();
+            #[cfg(test)]
+            #[allow(clippy::panic)]
+            if std::mem::take(&mut lock_inner(&settlement.inner).panic_on_flush) {
+                panic!("注入 run_flush 后端异常");
+            }
+            let outcomes = pool.query_series_batch(&queries).await;
+            settlement.settle(outcomes)
+        };
+        handle.spawn(task).await.map_err(|_| interrupted_error())
+    }
+}
+
+fn lock_inner(inner: &Mutex<Inner>) -> MutexGuard<'_, Inner> {
+    inner.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn runtime_handle() -> TaosResult<Handle> {
+    Handle::try_current()
+        .map_err(|_| TaosError::Unavailable("ReadBatcher 需要在 Tokio 运行时上下文中执行".into()))
+}
+
+fn closed_error() -> TaosError {
+    TaosError::Closed("ReadBatcher 已关闭".into())
+}
+
+fn interrupted_error() -> TaosError {
+    TaosError::Unavailable("ReadBatcher 刷写任务异常中止".into())
+}
+
+struct BatchSettlementGuard {
+    inner: Arc<Mutex<Inner>>,
+    taken: Option<Vec<PendingRead>>,
+    close: bool,
+}
+
+impl BatchSettlementGuard {
+    fn settle(mut self, outcomes: Vec<SeriesQueryOutcome>) -> ReadBatchReport {
+        let taken = self.taken.take().unwrap_or_default();
+        let ok = outcomes
             .iter()
-            .map(|pending| {
-                SeriesQuery::new(pending.table.clone(), pending.start_ns, pending.end_ns)
-            })
-            .collect();
-        let outcomes = self.pool.query_series_batch(&queries).await;
-
-        let mut report = ReadBatchReport {
+            .take(taken.len())
+            .filter(|outcome| outcome.result.is_ok())
+            .count();
+        let report = ReadBatchReport {
             requests: taken.len(),
-            ok: 0,
-            failed: 0,
+            ok,
+            failed: taken.len() - ok,
         };
-        {
-            let mut guard = self.inner.lock().await;
-            guard.flushing = false;
-            for (pending, outcome) in taken.into_iter().zip(outcomes) {
-                match outcome.result {
-                    Ok(points) => {
-                        report.ok += 1;
-                        guard.total_ok = guard.total_ok.saturating_add(1);
-                        let _ = pending.reply.send(Ok(points));
-                    }
-                    Err(error) => {
-                        report.failed += 1;
-                        guard.total_failed = guard.total_failed.saturating_add(1);
-                        let _ = pending.reply.send(Err(error));
-                    }
-                }
+        let mut guard = lock_inner(&self.inner);
+        guard.total_ok = guard.total_ok.saturating_add(report.ok);
+        guard.total_failed = guard.total_failed.saturating_add(report.failed);
+        guard.closed |= self.close;
+        // 回包可能在当前线程同步唤醒接收方，接收方可以再次读取统计。
+        drop(guard);
+        let mut outcomes = outcomes.into_iter();
+        for pending in taken {
+            let result = outcomes
+                .next()
+                .map_or_else(|| Err(interrupted_error()), |outcome| outcome.result);
+            let _ = pending.reply.send(result);
+        }
+        report
+    }
+}
+
+impl Drop for BatchSettlementGuard {
+    fn drop(&mut self) {
+        if let Some(taken) = self.taken.take() {
+            let mut guard = lock_inner(&self.inner);
+            guard.total_failed = guard.total_failed.saturating_add(taken.len());
+            guard.closed |= self.close;
+            drop(guard);
+            for pending in taken {
+                let _ = pending.reply.send(Err(interrupted_error()));
             }
         }
-        self.flushed.notify_waiters();
-        Ok(FlushStep::Done(report))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::TaosConfig;
+
+    use std::future::Future;
+    use std::pin::pin;
+    use std::task::{Context, Poll, Wake, Waker};
+
+    struct TotalsWaker {
+        batcher: Arc<ReadBatcher>,
+        observed: Mutex<Vec<Option<(usize, usize)>>>,
+    }
+
+    impl Wake for TotalsWaker {
+        fn wake(self: Arc<Self>) {
+            self.wake_by_ref();
+        }
+
+        fn wake_by_ref(self: &Arc<Self>) {
+            // 锁内回包回归时记录失败，让测试退出并报告断言。
+            let observed = if self.batcher.inner.try_lock().is_ok() {
+                let mut cx = Context::from_waker(Waker::noop());
+                match pin!(self.batcher.totals()).poll(&mut cx) {
+                    Poll::Ready(totals) => Some(totals),
+                    Poll::Pending => None,
+                }
+            } else {
+                None
+            };
+            self.observed.lock().expect("唤醒记录").push(observed);
+        }
+    }
+
+    fn reentrant_reader() -> (Arc<ReadBatcher>, Arc<TotalsWaker>) {
+        let batcher = Arc::new(ReadBatcher::new(
+            TaosPool::new(TaosConfig::default()).expect("连接池"),
+            ReadBatcherConfig {
+                max_requests: 3,
+                flush_interval: Duration::from_secs(60),
+            },
+        ));
+        let reader = Arc::new(TotalsWaker {
+            batcher: Arc::clone(&batcher),
+            observed: Mutex::new(Vec::new()),
+        });
+        (batcher, reader)
+    }
+
+    #[tokio::test]
+    async fn settle_releases_state_lock_before_waking_query() {
+        let (batcher, reader) = reentrant_reader();
+        let waker = Waker::from(Arc::clone(&reader));
+        let mut query = pin!(batcher.query("btc", 2, 1));
+        assert!(query
+            .as_mut()
+            .poll(&mut Context::from_waker(&waker))
+            .is_pending());
+
+        let report = batcher.flush().await.expect("正常结算");
+        assert_eq!((report.requests, report.ok, report.failed), (1, 0, 1));
+        assert!(matches!(query.await, Err(TaosError::Invalid(_))));
+        assert_eq!(*reader.observed.lock().expect("唤醒记录"), [Some((0, 1))]);
+    }
+
+    #[tokio::test]
+    async fn run_flush_panic_settles_queries_and_releases_locks() {
+        let (batcher, reader) = reentrant_reader();
+        let waker = Waker::from(Arc::clone(&reader));
+        let mut first = pin!(batcher.query("btc", 0, 1));
+        let mut second = pin!(batcher.query("eth", 0, 1));
+        let mut cx = Context::from_waker(&waker);
+        assert!(first.as_mut().poll(&mut cx).is_pending());
+        assert!(second.as_mut().poll(&mut cx).is_pending());
+        assert_eq!(batcher.pending_len().await, 2);
+        lock_inner(&batcher.inner).panic_on_flush = true;
+
+        let flushed = batcher.flush().await;
+        for result in [
+            flushed.map(|_| ()),
+            first.await.map(|_| ()),
+            second.await.map(|_| ()),
+        ] {
+            assert!(matches!(
+                result,
+                Err(TaosError::Unavailable(message)) if message == "ReadBatcher 刷写任务异常中止"
+            ));
+        }
+        assert_eq!(batcher.totals().await, (0, 2));
+        assert_eq!(
+            *reader.observed.lock().expect("唤醒记录"),
+            [Some((0, 2)); 2]
+        );
+        assert_eq!(batcher.pending_len().await, 0);
+        let report = tokio::time::timeout(Duration::from_secs(2), batcher.close())
+            .await
+            .expect("刷写锁应已释放")
+            .expect("关闭成功");
+        assert_eq!(report, ReadBatchReport::default());
+    }
+
+    #[test]
+    fn operations_without_runtime_do_not_change_state() {
+        let batcher = ReadBatcher::new(
+            TaosPool::new(TaosConfig::default()).expect("连接池"),
+            ReadBatcherConfig::default(),
+        );
+        let (reply, _received) = oneshot::channel();
+        lock_inner(&batcher.inner).pending.push_back(PendingRead {
+            table: "btc".into(),
+            start_ns: 0,
+            end_ns: 1,
+            reply,
+        });
+
+        fn check<T>(result: Poll<TaosResult<T>>) {
+            assert!(matches!(
+                result,
+                Poll::Ready(Err(TaosError::Unavailable(message)))
+                    if message == "ReadBatcher 需要在 Tokio 运行时上下文中执行"
+            ));
+        }
+        let mut cx = Context::from_waker(Waker::noop());
+        check(std::pin::pin!(batcher.query("btc", 0, 1)).poll(&mut cx));
+        check(std::pin::pin!(batcher.flush()).poll(&mut cx));
+        check(std::pin::pin!(batcher.close()).poll(&mut cx));
+        let guard = lock_inner(&batcher.inner);
+        assert_eq!(guard.pending.len(), 1);
+        assert!(guard.window.is_none() && guard.closing.is_none() && !guard.closed);
+        assert_eq!((guard.total_ok, guard.total_failed), (0, 0));
     }
 }
