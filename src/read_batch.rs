@@ -279,8 +279,10 @@ impl ReadBatcher {
                 })
                 .collect::<Vec<_>>();
             #[cfg(test)]
+            // 仅在测试路径注入刷写后端 panic 以验证取消与结算异常清理
             #[allow(clippy::panic)]
             if std::mem::take(&mut lock_inner(&settlement.inner).panic_on_flush) {
+                // PANIC: 仅在 #[cfg(test)] 下由单元测试显式置位 panic_on_flush 时触发故障注入
                 panic!("注入 run_flush 后端异常");
             }
             let outcomes = pool.query_series_batch(&queries).await;
