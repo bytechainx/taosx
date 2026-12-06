@@ -1,9 +1,9 @@
-# GitLab CI — taosx（特性 034：中央模板接入）
-# fmt/clippy/test/doc 由 xhyperium/workspace 模板 governance-v2.0.2 提供；
-# 其余 job 保留本仓自有定义。模板版本 pin tag，升级走 MR 改 ref。
+# GitLab CI — taosx（特性 034：中央模板接入 · governance-v2.0.3）
+# fmt/clippy/test/doc 由 xhyperium/workspace 模板 governance-v2.0.3 提供；
+# 其余 job 保留本仓自有定义并接入预置 rust-ci 镜像与隔离 sccache。模板版本 pin tag，升级走 MR 改 ref。
 include:
   - project: "xhyperium/workspace"
-    ref: "governance-v2.0.2"
+    ref: "governance-v2.0.3"
     file:
       - "/.gitlab/ci/templates/governance.yml"
       - "/.gitlab/ci/templates/rust.yml"
@@ -13,23 +13,35 @@ variables:
   MSRV: "1.88"
 
 .rust:
-  image: rust:1.88
-  tags: [docker]
+  image: git.xhyperium.com:5050/xhyperium/workspace/rust-ci@sha256:1be39fb3d09c35bfc6a6ecf9ed6fe54bb5b60aa36b9cec5dbf52ded9604b422c
+  tags: [ci-rust]
   cache:
-    key: "${CI_TRUST_LEVEL}-${CI_COMMIT_REF_SLUG}"
+    key: "${CI_TRUST_LEVEL}-rust-cargo-${CI_PROJECT_PATH_SLUG}"
     paths:
-      - .cargo/
+      - .cargo/registry/cache/
+      - .cargo/git/db/
 
 supply-chain:
   extends: .rust
   stage: test
+  needs: []
+  tags: [ci-github]
   script:
-    - cargo install cargo-deny --locked
+    - !reference [.credential-isolation-guard, script]
+    - if ! [ -x /usr/local/bin/cargo-deny ]; then cargo install cargo-deny --locked; fi
     - cargo deny check
 
 msrv:
   extends: .rust
   stage: test
+  needs: []
   script:
-    - if [ "$MSRV" != "1.88" ]; then rustup toolchain install "$MSRV" --profile minimal; fi
+    - !reference [.credential-isolation-guard, script]
+    - !reference [.sccache-setup, script]
+    - |
+      if [ "$MSRV" != "1.90.0" ]; then
+        rustup toolchain install "$MSRV" --profile minimal || \
+          RUSTUP_DIST_SERVER=https://mirrors.ustc.edu.cn/rust-static rustup toolchain install "$MSRV" --profile minimal
+      fi
     - cargo +"$MSRV" check --all-features
+    - !reference [.sccache-stats, script]
