@@ -4,10 +4,10 @@
 # 回退时恢复 include governance-v2.0.5 + rust.yml。
 include:
   - project: "xhyperium/workspace"
-    ref: "a60bee329714aa8dd3fe6a68b9af2d127a201584"
+    ref: "9e10a19095b738ac034e8f16c452f65c5920b7f1"
     file:
       - "/.gitlab/ci/templates/governance.yml"
-      - "/.gitlab/ci/templates/rust-v2.1-pilot.yml"
+      - "/.gitlab/ci/templates/rust-v2.1.yml"
 
 variables:
   CARGO_TERM_COLOR: always
