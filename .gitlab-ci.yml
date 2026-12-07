@@ -1,12 +1,13 @@
-# GitLab CI — taosx（特性 034：中央模板接入 · governance-v2.0.5）
-# fmt/clippy/test/doc 由 xhyperium/workspace 模板 governance-v2.0.5 提供；
-# 其余 job 保留本仓自有定义并接入预置 rust-ci 镜像与隔离 sccache。模板版本 pin tag，升级走 MR 改 ref。
+# GitLab CI — infra/taosx（Rust 模板 v2.1.0 Wave 2 · #1738 / #1739）
+# 合并 cargo-fmt/cargo-clippy/cargo-test/cargo-doctest/cargo-doc 为单作业共享 target/ + 隔离 sccache broker，
+# 复用模板内建 rust-pilot-msrv（MSRV=1.88），保留 supply-chain 与 subrepo-evidence-gate；
+# 回退时恢复 include governance-v2.0.5 + rust.yml。
 include:
   - project: "xhyperium/workspace"
-    ref: "governance-v2.0.5"
+    ref: "a60bee329714aa8dd3fe6a68b9af2d127a201584"
     file:
       - "/.gitlab/ci/templates/governance.yml"
-      - "/.gitlab/ci/templates/rust.yml"
+      - "/.gitlab/ci/templates/rust-v2.1-pilot.yml"
 
 variables:
   CARGO_TERM_COLOR: always
@@ -16,10 +17,9 @@ variables:
   image: git.xhyperium.com:5050/xhyperium/workspace/rust-ci@sha256:e15c3d99d2f490fc3f341d0f100e8a5c51792999ab531387fbea79c1c34ccd92
   tags: [ci-rust]
   cache:
-    key: "${CI_TRUST_LEVEL}-rust-cargo-${CI_PROJECT_PATH_SLUG}"
+    key: "${CI_TRUST_LEVEL}-rust-v2-src-${CI_PROJECT_PATH_SLUG}"
     paths:
       - .cargo/registry/cache/
-      - .cargo/git/db/
 
 supply-chain:
   extends: .rust
@@ -30,20 +30,3 @@ supply-chain:
     - !reference [.credential-isolation-guard, script]
     - if ! [ -x /usr/local/bin/cargo-deny ]; then cargo install cargo-deny --locked; fi
     - cargo deny check
-
-msrv:
-  extends: .rust
-  stage: test
-  needs: []
-  script:
-    - !reference [.credential-isolation-guard, script]
-    - !reference [.sccache-setup, script]
-    - |
-      MSRV_TC=$(rustup toolchain list | awk -v m="$MSRV" '$1 ~ "^"m"(\\.|-)" {print $1; exit}')
-      if [ -z "$MSRV_TC" ]; then
-        rustup toolchain install "$MSRV" --profile minimal --no-self-update || \
-          RUSTUP_DIST_SERVER=https://mirrors.ustc.edu.cn/rust-static rustup toolchain install "$MSRV" --profile minimal --no-self-update
-        MSRV_TC="$MSRV"
-      fi
-      cargo +"$MSRV_TC" check --all-features
-    - !reference [.sccache-stats, script]
