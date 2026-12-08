@@ -3,10 +3,10 @@
 //! 协议依据 03a §1–§3、§6：`conn` → `query` → 循环 {`fetch` → `fetch_block`} 直到
 //! `fetch` 回 `completed:true`。要点：
 //!
-//! - **req_id**：所有请求带客户端自增 `req_id`；`code == 0` 的 JSON 响应必须原样回显，
+//! - **`req_id`**：所有请求带客户端自增 `req_id`；`code == 0` 的 JSON 响应必须原样回显，
 //!   否则视为配对失败（fail-closed）。`code != 0` 的错误帧先按错误返回，不再核对
 //!   `req_id`：结果同为失败，配对与否不改变调用方看到的结论。
-//! - **id × req_id 路由**：`fetch_block` 成功响应是 Binary 帧，只含 16 字节头
+//! - **id × `req_id` 路由**：`fetch_block` 成功响应是 Binary 帧，只含 16 字节头
 //!   （`timing` u64 LE + 结果集句柄 `id` u64 LE），不含 `req_id`；本连接一次只有一个
 //!   在途请求，故按「头内 `id` → 在途 `fetch_block` 的 `req_id`」关联（`InFlightBlock`）。
 //! - **双形态**：`fetch_block` 失败回 Text JSON 错误帧，按错误处理，不当二进制块解析。
@@ -110,6 +110,12 @@ struct RowsSession<'s, S> {
 ///   → [`TaosError::Unsupported`]；空 SQL → [`TaosError::Invalid`]；超时 →
 ///   [`TaosError::Timeout`]。
 /// - 服务端 `message` 与凭据不入错误消息。
+///
+/// # Errors
+///
+/// 配置非法返回 [`TaosError::Config`]；空 SQL 返回 [`TaosError::Invalid`]；协议/限额/远端错误返回
+/// [`TaosError::Unavailable`]；raw block 结构异常返回 [`TaosError::Serialization`]；未支持列类型返回
+/// [`TaosError::Unsupported`]；超时返回 [`TaosError::Timeout`]。
 pub async fn exec_sql_ws_rows(config: &TaosConfig, sql: &str) -> TaosResult<WsQueryResult> {
     config.validate()?;
     if sql.trim().is_empty() {
@@ -127,16 +133,13 @@ pub async fn exec_sql_ws_rows(config: &TaosConfig, sql: &str) -> TaosResult<WsQu
         }
         result.map(|(_, rows)| rows)
     };
-    match tokio::time::timeout(config.timeout, attempt).await {
-        Ok(result) => {
-            // 与 exec_sql_ws 同口径：计入 ws_probe 成功/失败计数。
-            crate::metrics::record_ws_probe(result.is_ok());
-            result
-        }
-        Err(_) => {
-            crate::metrics::record_ws_probe(false);
-            Err(TaosError::Timeout(format!("ws sql 超时: {url}")))
-        }
+    if let Ok(result) = tokio::time::timeout(config.timeout, attempt).await {
+        // 与 exec_sql_ws 同口径：计入 ws_probe 成功/失败计数。
+        crate::metrics::record_ws_probe_result(&result);
+        result
+    } else {
+        crate::metrics::record_ws_probe_err();
+        Err(TaosError::Timeout(format!("ws sql 超时: {url}")))
     }
 }
 
@@ -428,8 +431,7 @@ fn fetch_block_text_error(text: &str, in_flight: &InFlightBlock) -> TaosError {
         Ok(code) => {
             // 错误帧只带 req_id 不带 id；不配对时仍是错误，只在消息里区分。
             let paired = parse_reply::<EchoReply>(text, "fetch_block")
-                .map(|echo| echo.req_id == Some(in_flight.req_id))
-                .unwrap_or(false);
+                .is_ok_and(|echo| echo.req_id == Some(in_flight.req_id));
             let suffix = if paired { "" } else { "（req_id 不配对）" };
             TaosError::Unavailable(format!("ws fetch_block 被服务端拒绝: code={code}{suffix}"))
         }
@@ -531,9 +533,10 @@ pub(super) fn encode_result_json(
             let encoded = match value {
                 WsValue::Null => serde_json::to_writer(&mut output, &serde_json::Value::Null),
                 WsValue::Bool(value) => serde_json::to_writer(&mut output, value),
-                WsValue::Int(value) => serde_json::to_writer(&mut output, value),
+                WsValue::Int(value) | WsValue::Timestamp { value, .. } => {
+                    serde_json::to_writer(&mut output, value)
+                }
                 WsValue::UInt(value) => serde_json::to_writer(&mut output, value),
-                WsValue::Timestamp { value, .. } => serde_json::to_writer(&mut output, value),
                 WsValue::Text(value) => serde_json::to_writer(&mut output, value),
                 WsValue::Bytes(value) => serde_json::to_writer(&mut output, value),
                 WsValue::Decimal(decimal) => {
@@ -779,7 +782,7 @@ mod output_tests {
         }
         let actions = joined.expect("mock 未超时").expect("mock 正常结束");
         let (metadata, result) = read.expect("读取未超时").expect("DDL 成功");
-        assert!(result.rows.is_empty());
+        assert!(result.rows.is_empty(), "DDL 不应返回行数据");
         let body = encode_result_json(&metadata, &result, 4096, deadline()).expect("DDL 编码");
         let output: serde_json::Value = serde_json::from_str(&body).expect("JSON");
         assert_eq!(

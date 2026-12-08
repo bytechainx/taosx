@@ -2,7 +2,8 @@
     clippy::unwrap_used,
     clippy::expect_used,
     clippy::panic,
-    clippy::unreachable
+    clippy::unreachable,
+    reason = "集成测试允许使用 unwrap/expect/panic/unreachable 快速失败"
 )]
 //! 批量读路径离线契约：本地 TCP mock 按请求内容分类应答，覆盖
 //! `query_series_batch` / `query_stable_series` / `ReadBatcher`。
@@ -233,7 +234,7 @@ async fn query_stable_series_groups_by_tbname() {
     assert_eq!(groups[1].points[0].tag_value, "ETH");
 }
 
-/// `query_stable_series`：stable 不存在返回空 Vec（对齐 query_series 语义）。
+/// `query_stable_series`：stable 不存在返回空 Vec（对齐 `query_series` 语义）。
 #[tokio::test]
 async fn query_stable_series_missing_returns_empty() {
     let (port, _requests) = spawn_classifier(|request| {
@@ -249,7 +250,7 @@ async fn query_stable_series_missing_returns_empty() {
         .query_stable_series("missing_stable", 0, i64::MAX)
         .await
         .expect("不存在 stable 必须返回空集");
-    assert!(groups.is_empty());
+    assert!(groups.is_empty(), "不存在 stable 必须返回空分组");
 }
 
 /// `query_stable_series`：`start > end` fail-closed。

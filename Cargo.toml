@@ -51,14 +51,66 @@ harness = false
 private_interfaces = "deny"
 private_bounds = "deny"
 unused_must_use = "warn"
+unsafe_op_in_unsafe_fn = "warn"
+missing_debug_implementations = "warn"
+missing_docs = "warn"
+unreachable_pub = "warn"
+rust_2018_idioms = { level = "warn", priority = -1 }
 
 [lints.clippy]
+# 规则组优先声明且 priority = -1，确保下方单项覆盖生效
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+
+# P0 / DR-03 强制 deny（不可削弱）
 unwrap_used = "deny"
 expect_used = "deny"
 panic = "deny"
 unreachable = "deny"
 todo = "deny"
 unimplemented = "deny"
+dbg_macro = "deny"
+
+# 错误处理与文档约束（BeautifulRust 叠加）
+panic_in_result_fn = "warn"
+missing_panics_doc = "warn"
+missing_errors_doc = "warn"
+missing_assert_message = "warn"
+
+# 局部豁免必须说明原因（MSRV >= 1.81 生效；低于 1.81 时 clippy 自动静默）
+allow_attributes = "warn"
+allow_attributes_without_reason = "warn"
+
+# Unsafe 纪律
+undocumented_unsafe_blocks = "warn"
+multiple_unsafe_ops_per_block = "warn"
+
+# API 形状与所有权
+fn_params_excessive_bools = "warn"
+struct_excessive_bools = "warn"
+clone_on_ref_ptr = "warn"
+redundant_clone = "warn"
+rc_buffer = "warn"
+
+# 公共 API 演进（[lib]；二进制 crate 自动静默）
+exhaustive_enums = "warn"
+
+# 惯用法与调试残留
+string_add = "warn"
+wildcard_imports = "warn"
+print_stdout = "warn"
+print_stderr = "warn"
+
+# 隐式有损类型转换
+as_conversions = "warn"
+cast_possible_truncation = "warn"
+cast_sign_loss = "warn"
+
+# Pedantic 噪声豁免（与 BeautifulRust 及组织实践对齐）
+module_name_repetitions = "allow"
+must_use_candidate = "allow"
+module_inception = "allow"
+enum_glob_use = "allow"
 
 [package.metadata.bytechainx]
 module_id = "taosx"

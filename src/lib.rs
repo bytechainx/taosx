@@ -1,6 +1,6 @@
-//! `taosx` — TDengine 异步客户端（REST + 原生 WebSocket）。
+//! `taosx` — `TDengine` 异步客户端（REST + 原生 WebSocket）。
 //!
-//! 本 crate 把 TDengine 访问能力收敛为一组零内部耦合的组件：
+//! 本 crate 把 `TDengine` 访问能力收敛为一组零内部耦合的组件：
 //! 连接池与背压、批量写入与分块 SQL 构造、有界查询流、重试策略、指标导出。
 //!
 //! # 两种传输
@@ -25,7 +25,7 @@
 //!
 //! 所有进入 SQL 文本的调用方输入都经过白名单或转义：
 //! 超级表名 / 库名走标识符校验（字母或下划线开头，仅含 `[A-Za-z0-9_]`，且限长），
-//! tag 值十六进制编码进子表名，字符串字面量按 TDengine 规则转义
+//! tag 值十六进制编码进子表名，字符串字面量按 `TDengine` 规则转义
 //! （`\` → `\\`、`'` → `\'`），时间戳只以十进制整数拼接。
 //! 详见 [`build_insert_sql_chunks`]。
 //!
@@ -83,7 +83,15 @@
 #![deny(missing_docs)]
 #![deny(unreachable_pub)]
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-#![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
+#![cfg_attr(
+    test,
+    allow(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        reason = "单元测试允许使用 unwrap/expect/panic 快速失败"
+    )
+)]
 
 mod batcher;
 mod client;

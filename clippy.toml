@@ -1,10 +1,18 @@
-# Drop-in clippy.toml for AI-assisted Rust projects (inspired by BeautifulRust)
-# Place at project/workspace root alongside Cargo.toml.
+# BeautifulRust + xhyperium/bytechainx Rust 基线 clippy 配置
+#
+# 放置于 crate 或 workspace 根目录（与 Cargo.toml 同级），配合 lints.toml
+# 中的 [lints] / [workspace.lints] 块使用。
 
-# Ban raw boolean parameters; prefer descriptive two-variant enums.
+# 禁止函数的 bool 参数（阈值 0）：调用点 `foo(true)` 语义不明且难以扩展，
+# 应改用二元枚举或独立方法。
 max-fn-params-bools = 0
 
-# Allow panic/print helpers inside #[cfg(test)] while keeping production strict.
+# 测试代码允许 unwrap / expect / 打印，以便断言直接失败
 allow-unwrap-in-tests = true
 allow-expect-in-tests = true
 allow-print-in-tests = true
+
+# 组织基线复杂度阈值（对齐 org-config/rulesets/rust/clippy.md）
+too-many-arguments-threshold = 8
+too-many-lines-threshold = 500
+type-complexity-threshold = 400

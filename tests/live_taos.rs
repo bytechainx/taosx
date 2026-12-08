@@ -2,7 +2,8 @@
     clippy::unwrap_used,
     clippy::expect_used,
     clippy::panic,
-    clippy::unreachable
+    clippy::unreachable,
+    reason = "集成测试允许使用 unwrap/expect/panic/unreachable 快速失败"
 )]
 //! live 真连服：TDengine 双传输（NativeWs 主测 + REST 补测）。
 //!
@@ -30,7 +31,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use taosx::{probe_native_tcp, TaosConfig, TaosPoint, TaosPool, TransportMode};
 
-/// TDengine 原生协议端口（Native SQL / FFI 前置探测）。
+/// `TDengine` 原生协议端口（Native SQL / FFI 前置探测）。
 const NATIVE_TCP_PORT: u16 = 6030;
 /// taosAdapter 端口：REST 与原生 WebSocket 共用（`/rest/sql`、`/rest/ws`）。
 const ADAPTER_PORT: u16 = 6041;
@@ -112,7 +113,7 @@ fn assert_ws_query_metadata(frame: &str, expected_columns: usize) {
         .expect("原入口必须返回 data 数组");
     assert_eq!(data.len(), 1, "SERVER_VERSION 必须返回一行");
     let row = data[0].as_array().expect("每行必须是数组");
-    assert_eq!(row.len(), expected_columns);
+    assert_eq!(row.len(), expected_columns, "结果行列数必须与元数据一致");
     assert!(
         row[0]
             .as_str()
@@ -126,7 +127,7 @@ async fn assert_healthy(pool: &TaosPool) {
     pool.ping().await.expect("ping 必须成功");
     let health = pool.health_check().await.expect("健康检查信封");
     assert!(health.ready, "health_check 应为就绪: {health:?}");
-    assert!(health.is_ready());
+    assert!(health.is_ready(), "health_check.is_ready() 必须为真");
     assert!(
         health
             .server_version
@@ -158,14 +159,21 @@ async fn data_plane_roundtrip(pool: &TaosPool, stable: &str, tag: &str, timestam
         .await
         .expect("查询必须成功");
     assert_eq!(rows.len(), 2, "写回的 2 行必须原样可查");
-    assert_eq!(rows[0].timestamp_ns, timestamp_ns);
-    assert_eq!(rows[0].tag_value, tag);
+    assert_eq!(
+        rows[0].timestamp_ns, timestamp_ns,
+        "首行时间戳必须与写入一致"
+    );
+    assert_eq!(rows[0].tag_value, tag, "首行 tag 必须与写入一致");
     assert_eq!(
         rows[0].values,
         ["1.0".to_owned(), "1.1".to_owned()],
         "查询值必须与写入值一致"
     );
-    assert_eq!(rows[1].values, ["1.2".to_owned(), "1.3".to_owned()]);
+    assert_eq!(
+        rows[1].values,
+        ["1.2".to_owned(), "1.3".to_owned()],
+        "第二行查询值必须与写入值一致"
+    );
 
     // 清理：先删子表（名称由 tag 十六进制编码生成，故按 information_schema 实际列举删除），
     // 再删超级表，最后断言无残留。

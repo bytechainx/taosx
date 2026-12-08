@@ -1,4 +1,4 @@
-//! TDengine REST 响应解析与限额读取。
+//! `TDengine` REST 响应解析与限额读取。
 //!
 //! 自 `client.rs` 拆出（生产段超 800 行的拆分）；`RawResponse` 是响应结构的私有镜像，
 //! 不进入公共面。
@@ -13,7 +13,7 @@ use crate::error::{TaosError, TaosResult};
 
 use super::types::{TaosExecResult, TaosNullableExecResult};
 
-/// TDengine REST 响应体（仅取所需字段）。
+/// `TDengine` REST 响应体（仅取所需字段）。
 #[derive(Debug, Deserialize)]
 struct RawResponse {
     code: i32,
@@ -27,7 +27,7 @@ struct RawResponse {
     rows: Option<i64>,
 }
 
-/// 解析 TDengine REST JSON 响应，严格保留 SQL `NULL` 为 `None`（不压平为空字符串）。
+/// 解析 `TDengine` REST JSON 响应，严格保留 SQL `NULL` 为 `None`（不压平为空字符串）。
 ///
 /// # Errors
 ///
@@ -80,7 +80,7 @@ pub fn parse_taos_json_nullable(text: &str) -> TaosResult<TaosNullableExecResult
     })
 }
 
-/// 解析 TDengine REST JSON 响应（兼容路径：将 `NULL` 单元格映射为空字符串）。
+/// 解析 `TDengine` REST JSON 响应（兼容路径：将 `NULL` 单元格映射为空字符串）。
 pub(super) fn parse_taos_json(text: &str) -> TaosResult<TaosExecResult> {
     let nullable = parse_taos_json_nullable(text)?;
     let rows = nullable
@@ -207,7 +207,7 @@ fn json_cell_to_option_string(value: &serde_json::Value) -> Option<String> {
 /// JSON 单元格 → 字符串（兼容路径：保持调用方原始文本表示，NULL 压平为空串）。
 ///
 /// 前瞻性局限（P2-8）：`serde_json::Number` 的 `to_string` 对 f64 可能产生
-/// 科学记数法表示（如极大/极小浮点值）。当前 TDengine REST 以 string 形式
+/// 科学记数法表示（如极大/极小浮点值）。当前 `TDengine` REST 以 string 形式
 /// 返回数值单元格，故实际路径不受影响；整数（i64/u64）无精度损失。
 /// 若未来服务端改为原生 JSON number 返回浮点，需重新评估此表示。
 #[cfg(test)]
@@ -238,7 +238,7 @@ mod tests {
         );
     }
 
-    /// P2-8：锁定 f64 输出符合 serde_json 默认表示（1.5 不产生科学记数法）。
+    /// P2-8：锁定 f64 输出符合 `serde_json` 默认表示（1.5 不产生科学记数法）。
     #[test]
     fn f64_uses_serde_json_default_representation() {
         assert_eq!(json_cell_to_string(&serde_json::json!(1.5)), "1.5");

@@ -165,7 +165,7 @@ pub(super) fn url_host(host: &str) -> String {
 mod tests {
     use super::*;
 
-    /// P2-4: 空字符串取值视为未设置，返回 Ok(None)，对齐 env_non_empty 语义。
+    /// P2-4: 空字符串取值视为未设置，返回 `Ok(None)`，对齐 `env_non_empty` 语义。
     #[test]
     fn env_parsed_empty_value_returns_none() {
         let name = "FOUNDATIONX_TAOSX_TEST_ENV_PARSED_EMPTY";

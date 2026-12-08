@@ -2,7 +2,12 @@
     clippy::unwrap_used,
     clippy::expect_used,
     clippy::panic,
-    clippy::unreachable
+    clippy::unreachable,
+    reason = "集成测试允许使用 unwrap/expect/panic/unreachable 快速失败"
+)]
+#![expect(
+    clippy::doc_markdown,
+    reason = "文件头含机器解析的 TDD-PROBE 映射行，需保持原文不插入反引号"
 )]
 //! TDD 行为契约（特性 002）。
 //!
@@ -86,7 +91,7 @@ impl TaosMock {
     fn requests(&self) -> Vec<String> {
         self.received
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone()
     }
 }
@@ -105,7 +110,7 @@ async fn spawn_taos_mock(bodies: Vec<impl AsRef<str> + Send + 'static>) -> TaosM
             let (mut stream, _) = listener.accept().await.expect("接受连接");
             let request = read_request(&mut stream).await;
             sink.lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .push(request);
             let response = format!(
                 "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
@@ -166,7 +171,7 @@ fn pool_for(port: u16) -> TaosPool {
 fn config_from_env_reads_prefixed_env() {
     let guard = ENV_LOCK
         .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     clear_env();
     std::env::set_var(ENV_HOST, "127.0.0.3");
     std::env::set_var(ENV_PORT, "6141");
@@ -402,7 +407,7 @@ async fn health_check_reports_ready_and_not_ready() {
     let health = pool.health_check().await.expect("健康检查信封");
     assert!(!health.ready, "{health:?}");
     assert!(health.server_version.is_none());
-    assert!(!health.detail.is_empty());
+    assert_ne!(health.detail, "");
 }
 
 /// 入口 10：`WriteBatcher` 在达到行数阈值时自动刷写。

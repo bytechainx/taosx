@@ -9,9 +9,20 @@
 //! 其余私有辅助（`connect_one` / `detect_precision` / `exec_sql_raw*` / `ensure_open`）
 //! 只在本 impl 内互调，**保持私有**。
 
-use super::response::truncate;
-use super::sql::escape_str;
-use super::*;
+use super::response::{parse_taos_json, read_response_limited, truncate, validate_decimal_schema};
+use super::sql::{escape_str, validate_ident, validate_stable_ident};
+use super::{
+    build_http_client, build_http_client_async, debug, native, timeout, Arc, AtomicUsize, Notify,
+    OpCounters, Ordering, PoolInner, RequestGuard, RwLock, Semaphore, TaosClient, TaosConfig,
+    TaosError, TaosExecResult, TaosHealth, TaosMetricsSnapshot, TaosPool, TaosPoolStats,
+    TaosResult, TransportMode, TsPrecision, CLOSED_BIT, IN_FLIGHT_MASK,
+};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SqlTarget {
+    Server,
+    Database,
+}
 
 impl TaosPool {
     /// 同步构造（**仅校验配置**，不建立网络连接、不探测服务端）。
@@ -20,6 +31,10 @@ impl TaosPool {
     ///
     /// 本路径为同步构造：`tls_ca_file` 以 `std::fs` 同步读取（同步上下文合法，
     /// R-RT-010 只约束 async 路径）；async 使用者经 [`TaosPool::connect`] 无阻塞 I/O。
+    ///
+    /// # Errors
+    ///
+    /// 配置校验失败、CA 文件读取/解析失败或 HTTP 客户端构建失败时返回 [`TaosError::Config`]。
     pub fn new(config: TaosConfig) -> TaosResult<Self> {
         config.validate()?;
         let http = build_http_client(&config)?;
@@ -57,6 +72,10 @@ impl TaosPool {
     /// - `database` 非空时经 REST 执行 `CREATE DATABASE IF NOT EXISTS` 并探测精度。
     /// - 配置精度与数据库实际精度不一致时 fail-closed。
     /// - 两种传输最后都 `ping`。主 `host` 不可用时按 `config.hosts` 顺序故障转移。
+    ///
+    /// # Errors
+    ///
+    /// 配置非法、精度不匹配或所有候选主机建连/建库/`ping` 均失败时返回对应 [`TaosError`]。
     pub async fn connect(config: TaosConfig) -> TaosResult<Self> {
         config.validate()?;
         let mut last_error = TaosError::Unavailable("无可用 TDengine endpoint".to_owned());
@@ -72,6 +91,10 @@ impl TaosPool {
     }
 
     /// 从环境变量连接（前缀 `FOUNDATIONX_TAOSX_`）。
+    ///
+    /// # Errors
+    ///
+    /// 环境变量解析失败或底层 [`TaosPool::connect`] 失败时返回 [`TaosError`]。
     pub async fn connect_from_env() -> TaosResult<Self> {
         Self::connect(TaosConfig::from_env()?).await
     }
@@ -92,7 +115,7 @@ impl TaosPool {
             validate_ident(&database)?;
             pool.exec_sql_raw(
                 &format!("CREATE DATABASE IF NOT EXISTS `{database}` KEEP 3650"),
-                false,
+                SqlTarget::Server,
             )
             .await?;
             let detected = pool.detect_precision().await?;
@@ -172,6 +195,10 @@ impl TaosPool {
     /// 健康检查：本地 open + 有 deadline 的 `SELECT SERVER_VERSION()`。
     ///
     /// 未就绪时返回 `Ok(TaosHealth { ready: false, .. })` 而非 `Err`。
+    ///
+    /// # Errors
+    ///
+    /// 当前实现将远端故障与池关闭状态折入 `TaosHealth { ready: false, .. }`；保留 `TaosResult` 签名用于兼容演进。
     pub async fn health_check(&self) -> TaosResult<TaosHealth> {
         let stats = self.stats();
         let precision = self.precision();
@@ -227,6 +254,10 @@ impl TaosPool {
     }
 
     /// 轻量健康检查：`SELECT SERVER_VERSION()` 成功且 `code == 0` 则返回 `Ok(())`。
+    ///
+    /// # Errors
+    ///
+    /// 池已关闭、网络/超时失败或服务端返回非 0 状态码时返回 [`TaosError`]。
     pub async fn ping(&self) -> TaosResult<()> {
         match self.exec("SELECT SERVER_VERSION()").await {
             Ok(result) if result.code == 0 => {
@@ -245,14 +276,22 @@ impl TaosPool {
     }
 
     /// 在配置 database 上下文执行 SQL。
+    ///
+    /// # Errors
+    ///
+    /// SQL 超过字节上限、池已关闭、背压超时、网络失败或服务端返回错误码时返回 [`TaosError`]。
     pub async fn exec(&self, sql: &str) -> TaosResult<TaosExecResult> {
-        self.exec_sql_raw(sql, true).await
+        self.exec_sql_raw(sql, SqlTarget::Database).await
     }
 
-    /// 将一条通用运行时运维指标写入 TDengine（格式化后委托 [`TaosPool::exec`]）。
+    /// 将一条通用运行时运维指标写入 `TDengine`（格式化后委托 [`TaosPool::exec`]）。
     ///
     /// 仅用于通用运行时监控指标，不改变 [`crate::TaosPoint`] 或
     /// [`crate::WriteBatcher`] 行情写入路径。
+    ///
+    /// # Errors
+    ///
+    /// 指标点校验/格式化失败返回 [`TaosError::Invalid`]；执行阶段错误由 [`TaosPool::exec`] 透传。
     pub async fn exec_metric(
         &self,
         point: &crate::point::TaosMetricPoint,
@@ -262,6 +301,10 @@ impl TaosPool {
     }
 
     /// 执行只读查询 SQL（语义同 [`TaosPool::exec`]，便于调用方表达意图）。
+    ///
+    /// # Errors
+    ///
+    /// 错误语义与 [`TaosPool::exec`] 一致。
     pub async fn query(&self, sql: &str) -> TaosResult<TaosExecResult> {
         self.exec(sql).await
     }
@@ -272,6 +315,10 @@ impl TaosPool {
     /// DDL 不 fetch 且 `data` 为空；Bytes 为字节值数组，Timestamp 保留原整数与 precision。
     /// 实际 JSON 编码字节受响应上限约束，非有限行值报错，转换与末尾检查受 timeout 约束。
     /// 完整语义见 [`crate::exec_sql_ws`]；不占用 REST 连接池，也不承诺 wire 含 `data`。
+    ///
+    /// # Errors
+    ///
+    /// 错误语义与 [`crate::exec_sql_ws`] 一致。
     pub async fn exec_sql_ws(&self, sql: &str) -> TaosResult<String> {
         native::exec_sql_ws(self.config(), sql).await
     }
@@ -280,11 +327,19 @@ impl TaosPool {
     ///
     /// 语义见 [`crate::exec_sql_ws_rows`]；与 [`TaosPool::exec_sql_ws`] 一样是独立短会话，
     /// 不占用 REST 连接池。
+    ///
+    /// # Errors
+    ///
+    /// 错误语义与 [`crate::exec_sql_ws_rows`] 一致。
     pub async fn exec_sql_ws_rows(&self, sql: &str) -> TaosResult<native::WsQueryResult> {
         native::exec_sql_ws_rows(self.config(), sql).await
     }
 
     /// 写入序列前确保超级表存在（`ts TIMESTAMP, bid NCHAR(64), ask NCHAR(64)`）。
+    ///
+    /// # Errors
+    ///
+    /// 超级表名非法返回 [`TaosError::Invalid`]；建表执行或 schema 精度校验失败返回对应 [`TaosError`]。
     pub async fn ensure_stable(&self, table: &str) -> TaosResult<()> {
         validate_stable_ident(table)?;
         let sql = format!(
@@ -302,6 +357,10 @@ impl TaosPool {
     /// 关闭池：标记关闭、关闭信号量并等待在途请求排空（受 `close_timeout` 约束）。
     ///
     /// 可重复调用；已关闭时再次调用仍会等待排空。
+    ///
+    /// # Errors
+    ///
+    /// 超过 `close_timeout` 仍有在途请求未完成时返回 [`TaosError::Timeout`]。
     pub async fn close(&self) -> TaosResult<()> {
         self.inner.state.fetch_or(CLOSED_BIT, Ordering::AcqRel);
         self.inner.sem.close();
@@ -337,7 +396,7 @@ impl TaosPool {
         let sql = format!(
             "SELECT `precision` FROM information_schema.ins_databases WHERE name='{escaped}'"
         );
-        let result = self.exec_sql_raw(&sql, false).await?;
+        let result = self.exec_sql_raw(&sql, SqlTarget::Server).await?;
         result
             .rows
             .first()
@@ -353,7 +412,7 @@ impl TaosPool {
         self.ensure_open()?;
         let acquired = timeout(
             self.inner.config.acquire_timeout,
-            self.inner.sem.clone().acquire_owned(),
+            Arc::clone(&self.inner.sem).acquire_owned(),
         )
         .await;
         match acquired {
@@ -387,7 +446,7 @@ impl TaosPool {
     }
 
     /// 池级 SQL 入口：字节上限 + 背压 + 计数。
-    async fn exec_sql_raw(&self, sql: &str, use_database: bool) -> TaosResult<TaosExecResult> {
+    async fn exec_sql_raw(&self, sql: &str, target: SqlTarget) -> TaosResult<TaosExecResult> {
         if sql.len() > self.inner.config.batch_max_bytes {
             self.inner.metrics.inc_sql_err();
             return Err(TaosError::Invalid(format!(
@@ -397,7 +456,7 @@ impl TaosPool {
         }
         self.inner.metrics.add_sql_bytes(sql.len());
         let _guard = self.acquire().await?;
-        match self.exec_sql_raw_inner(sql, use_database).await {
+        match self.exec_sql_raw_inner(sql, target).await {
             Ok(result) => {
                 self.inner.metrics.inc_sql_ok();
                 Ok(result)
@@ -410,16 +469,11 @@ impl TaosPool {
     }
 
     /// 单次 REST 请求（已持有 in-flight 许可）。
-    async fn exec_sql_raw_inner(
-        &self,
-        sql: &str,
-        use_database: bool,
-    ) -> TaosResult<TaosExecResult> {
+    async fn exec_sql_raw_inner(&self, sql: &str, target: SqlTarget) -> TaosResult<TaosExecResult> {
         let config = &self.inner.config;
-        let url = if use_database {
-            config.rest_sql_db_url()
-        } else {
-            config.rest_sql_url()
+        let url = match target {
+            SqlTarget::Database => config.rest_sql_db_url(),
+            SqlTarget::Server => config.rest_sql_url(),
         };
 
         debug!(target: "taosx", database = %config.database, "taos rest sql");

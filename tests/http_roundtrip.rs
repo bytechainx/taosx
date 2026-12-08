@@ -2,11 +2,12 @@
     clippy::unwrap_used,
     clippy::expect_used,
     clippy::panic,
-    clippy::unreachable
+    clippy::unreachable,
+    reason = "集成测试允许使用 unwrap/expect/panic/unreachable 快速失败"
 )]
 //! REST 往返：用本地 TCP mock 驱动 `connect` → 建表 → 批量写 → 查询 → 批处理器 全链路。
 //!
-//! mock 只回放预设的 TDengine JSON 响应，并记录每条请求行，用于校验端点与认证契约。
+//! mock 只回放预设的 `TDengine` JSON 响应，并记录每条请求行，用于校验端点与认证契约。
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -27,7 +28,7 @@ const DESCRIBE_NCHAR: &str = concat!(
     r#""data":[["ts","TIMESTAMP","8"],["bid","NCHAR","64"],["ask","NCHAR","64"]],"rows":3}"#
 );
 const INSERT_OK: &str = r#"{"code":0,"column_meta":[],"data":[],"rows":0,"affected_rows":1}"#;
-/// TDengine 896（服务端繁忙）：唯一可重试的业务码，用于驱动幂等写整批重试。
+/// `TDengine` 896（服务端繁忙）：唯一可重试的业务码，用于驱动幂等写整批重试。
 const INSERT_BUSY_896: &str =
     r#"{"code":896,"desc":"busy","column_meta":[],"data":[],"rows":0,"affected_rows":0}"#;
 const SELECT_TICKS: &str = concat!(
@@ -303,9 +304,8 @@ async fn query_series_and_stream_return_typed_points() {
     }
     assert_eq!(tags, vec!["BTC/USDT".to_owned(), "ETH/USDT".to_owned()]);
     // TaosQueryStream 未实现 Debug，无法用 expect_err，改 match 提取错误。
-    let error = match pool.query_series_stream_chunked("ticks", 0, 1, 0).await {
-        Err(error) => error,
-        Ok(_) => panic!("chunk_hint = 0 必须拒绝"),
+    let Err(error) = pool.query_series_stream_chunked("ticks", 0, 1, 0).await else {
+        panic!("chunk_hint = 0 必须拒绝");
     };
     assert!(matches!(error, TaosError::Invalid(_)), "{error:?}");
 }

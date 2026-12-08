@@ -1,4 +1,8 @@
-#![allow(clippy::expect_used, clippy::panic)]
+#![allow(
+    clippy::expect_used,
+    clippy::panic,
+    reason = "集成测试允许使用 expect/panic 快速失败"
+)]
 //! 原入口真实离线会话的成功、转换拒绝与输出预算指标；独立二进制隔离全局计数。
 
 use std::time::Duration;
@@ -20,10 +24,12 @@ async fn original_entry_counts_success_and_conversion_failures_once() {
         (16, vec![255; 1000], true),
     ];
     for (kind, payload, must_fail) in cases {
+        let payload_len_u16 = u16::try_from(payload.len()).expect("载荷长度超 u16");
+        let payload_len_u32 = u32::try_from(payload.len()).expect("载荷长度超 u32");
         let mut column = Vec::new();
         if kind == 16 {
             column.extend_from_slice(&0_i32.to_le_bytes());
-            column.extend_from_slice(&(payload.len() as u16).to_le_bytes());
+            column.extend_from_slice(&payload_len_u16.to_le_bytes());
         } else {
             column.push(0);
         }
@@ -33,16 +39,18 @@ async fn original_entry_counts_success_and_conversion_failures_once() {
         } else {
             payload.len()
         };
+        let column_len_u32 = u32::try_from(column.len()).expect("列字节长度超 u32");
+        let column_length_u32 = u32::try_from(column_length).expect("列长度超 u32");
         let mut raw = Vec::new();
         raw.extend_from_slice(&1_u32.to_le_bytes());
-        raw.extend_from_slice(&(37_u32 + column.len() as u32).to_le_bytes());
+        raw.extend_from_slice(&(37_u32 + column_len_u32).to_le_bytes());
         raw.extend_from_slice(&1_u32.to_le_bytes());
         raw.extend_from_slice(&1_u32.to_le_bytes());
         raw.extend_from_slice(&0x8000_0000_u32.to_le_bytes());
         raw.extend_from_slice(&0_u64.to_le_bytes());
         raw.push(kind);
-        raw.extend_from_slice(&(payload.len() as u32).to_le_bytes());
-        raw.extend_from_slice(&(column_length as u32).to_le_bytes());
+        raw.extend_from_slice(&payload_len_u32.to_le_bytes());
+        raw.extend_from_slice(&column_length_u32.to_le_bytes());
         raw.extend_from_slice(&column);
         let mut frame = Vec::new();
         frame.extend_from_slice(&0_u64.to_le_bytes());
@@ -132,13 +140,12 @@ async fn original_entry_counts_success_and_conversion_failures_once() {
         )
         .await
         .expect("原入口超时不是转换目标失败");
-        let requests = match timeout(Duration::from_secs(5), &mut mock).await {
-            Ok(joined) => joined.expect("mock 不得后台 panic"),
-            Err(_) => {
-                mock.abort();
-                let _ = mock.await;
-                panic!("mock 超时且已回收");
-            }
+        let requests = if let Ok(joined) = timeout(Duration::from_secs(5), &mut mock).await {
+            joined.expect("mock 不得后台 panic")
+        } else {
+            mock.abort();
+            let _ = mock.await;
+            panic!("mock 超时且已回收");
         };
         assert_eq!(
             requests

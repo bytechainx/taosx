@@ -58,6 +58,8 @@ impl TaosMetricsSnapshot {
     /// Prometheus 文本格式（counter；低基数标签）。
     #[must_use]
     pub fn to_prometheus_text(&self) -> String {
+        use std::fmt::Write as _;
+
         let mut out = String::with_capacity(768);
         out.push_str("# HELP taosx_ops_total Operation counters\n");
         out.push_str("# TYPE taosx_ops_total counter\n");
@@ -75,20 +77,23 @@ impl TaosMetricsSnapshot {
             ("ws_probe", "ok", self.ws_probe_ok),
             ("ws_probe", "err", self.ws_probe_err),
         ] {
-            out.push_str(&format!(
-                "taosx_ops_total{{op=\"{op}\",outcome=\"{outcome}\"}} {value}\n"
-            ));
+            let _ = writeln!(
+                out,
+                "taosx_ops_total{{op=\"{op}\",outcome=\"{outcome}\"}} {value}"
+            );
         }
         out.push_str("# HELP taosx_bytes_total Request and response byte counters\n");
         out.push_str("# TYPE taosx_bytes_total counter\n");
-        out.push_str(&format!(
-            "taosx_bytes_total{{op=\"request\"}} {}\n",
+        let _ = writeln!(
+            out,
+            "taosx_bytes_total{{op=\"request\"}} {}",
             self.sql_bytes
-        ));
-        out.push_str(&format!(
-            "taosx_bytes_total{{op=\"response\"}} {}\n",
+        );
+        let _ = writeln!(
+            out,
+            "taosx_bytes_total{{op=\"response\"}} {}",
             self.response_bytes
-        ));
+        );
         out
     }
 }
@@ -148,12 +153,13 @@ impl OpCounters {
     }
 
     pub(crate) fn add_sql_bytes(&self, bytes: usize) {
-        self.sql_bytes.fetch_add(bytes as u64, Ordering::Relaxed);
+        self.sql_bytes
+            .fetch_add(u64::try_from(bytes).unwrap_or(u64::MAX), Ordering::Relaxed);
     }
 
     pub(crate) fn add_response_bytes(&self, bytes: usize) {
         self.response_bytes
-            .fetch_add(bytes as u64, Ordering::Relaxed);
+            .fetch_add(u64::try_from(bytes).unwrap_or(u64::MAX), Ordering::Relaxed);
     }
 
     pub(crate) fn inc_sql_ok(&self) {
@@ -209,12 +215,16 @@ pub fn ws_probe_totals() -> (u64, u64) {
     )
 }
 
-pub(crate) fn record_ws_probe(ok: bool) {
-    if ok {
+pub(crate) fn record_ws_probe_result<T>(result: &crate::error::TaosResult<T>) {
+    if result.is_ok() {
         WS_PROBE_OK.fetch_add(1, Ordering::Relaxed);
     } else {
         WS_PROBE_ERR.fetch_add(1, Ordering::Relaxed);
     }
+}
+
+pub(crate) fn record_ws_probe_err() {
+    WS_PROBE_ERR.fetch_add(1, Ordering::Relaxed);
 }
 
 #[cfg(test)]

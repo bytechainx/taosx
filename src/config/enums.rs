@@ -9,8 +9,12 @@ use crate::error::{TaosError, TaosResult};
 
 /// 时间戳精度（库级；`TaosPoint::timestamp_ns` 始终为纳秒，写入前按精度换算）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "已发布 v1.1 公开精度枚举（ms/us/ns）固定，需保持穷尽匹配向后兼容"
+)]
 pub enum TsPrecision {
-    /// 毫秒（TDengine 默认）。
+    /// 毫秒（`TDengine` 默认）。
     #[default]
     Ms,
     /// 微秒。
@@ -20,7 +24,7 @@ pub enum TsPrecision {
 }
 
 impl TsPrecision {
-    /// 从 TDengine 返回值解析（`ms` / `us` / `ns`，大小写不敏感）。
+    /// 从 `TDengine` 返回值解析（`ms` / `us` / `ns`，大小写不敏感）。
     #[must_use]
     pub fn parse(text: &str) -> Option<Self> {
         match text.trim().to_ascii_lowercase().as_str() {
@@ -31,7 +35,7 @@ impl TsPrecision {
         }
     }
 
-    /// 精度名（小写，与 TDengine `PRECISION` 取值一致）。
+    /// 精度名（小写，与 `TDengine` `PRECISION` 取值一致）。
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -253,22 +257,26 @@ mod grid_tests {
             Err(super::TaosError::Invalid(_))
         ));
 
-        let max_ms = i64::MAX / 1_000_000;
-        let min_ms = i64::MIN / 1_000_000;
+        let max_millis = i64::MAX / 1_000_000;
+        let min_millis = i64::MIN / 1_000_000;
         assert_eq!(
-            TsPrecision::Ms.try_to_nanos(max_ms).expect("ms 上界精确"),
-            max_ms * 1_000_000
+            TsPrecision::Ms
+                .try_to_nanos(max_millis)
+                .expect("ms 上界精确"),
+            max_millis * 1_000_000
         );
         assert_eq!(
-            TsPrecision::Ms.try_to_nanos(min_ms).expect("ms 下界精确"),
-            min_ms * 1_000_000
+            TsPrecision::Ms
+                .try_to_nanos(min_millis)
+                .expect("ms 下界精确"),
+            min_millis * 1_000_000
         );
         assert!(matches!(
-            TsPrecision::Ms.try_to_nanos(max_ms + 1),
+            TsPrecision::Ms.try_to_nanos(max_millis + 1),
             Err(super::TaosError::Invalid(_))
         ));
         assert!(matches!(
-            TsPrecision::Ms.try_to_nanos(min_ms - 1),
+            TsPrecision::Ms.try_to_nanos(min_millis - 1),
             Err(super::TaosError::Invalid(_))
         ));
         assert!(matches!(
@@ -284,6 +292,10 @@ mod grid_tests {
 
 /// 传输模式：REST（默认）或原生 WebSocket。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "已发布 v1.1 公开传输模式枚举需保持穷尽匹配向后兼容"
+)]
 pub enum TransportMode {
     /// HTTP REST（`/rest/sql`，端口 6041）。
     #[default]

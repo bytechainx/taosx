@@ -2,7 +2,8 @@
     clippy::unwrap_used,
     clippy::expect_used,
     clippy::panic,
-    clippy::unreachable
+    clippy::unreachable,
+    reason = "集成测试允许使用 unwrap/expect/panic/unreachable 快速失败"
 )]
 //! 纯函数行为：SQL 分块与转义、URL 构造、模式校验、重试退避计算。
 
@@ -62,9 +63,10 @@ fn insert_sql_chunks_partition_by_rows() {
     let per_row = build_insert_sql_chunks("ticks", &points, TsPrecision::Ms, 1).expect("逐行");
     assert_eq!(per_row.len(), 5);
 
-    assert!(build_insert_sql_chunks("ticks", &[], TsPrecision::Ms, 10)
-        .expect("空输入")
-        .is_empty());
+    assert_eq!(
+        build_insert_sql_chunks("ticks", &[], TsPrecision::Ms, 10).expect("空输入"),
+        Vec::<String>::new()
+    );
     let error = build_insert_sql_chunks("ticks", &points, TsPrecision::Ms, 0)
         .expect_err("max_rows = 0 必须拒绝");
     assert!(matches!(error, TaosError::Invalid(_)), "{error:?}");

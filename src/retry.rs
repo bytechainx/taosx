@@ -103,8 +103,18 @@ impl RetryPolicy {
         let ratio = self.jitter_ratio.clamp(0.0, 1.0);
         let sample = unit_sample.clamp(0.0, 1.0);
         let factor = 1.0 - ratio + 2.0 * ratio * sample;
-        let nanos = (base.as_nanos() as f64 * factor).max(0.0);
-        Duration::from_nanos(nanos as u64).min(self.max_backoff)
+        #[expect(
+            clippy::as_conversions,
+            clippy::cast_precision_loss,
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "指数退避抖动计算允许 53-bit 浮点近似，结果已 clamped 为非负且受 max_backoff 上界约束"
+        )]
+        let nanos = {
+            let scaled = (base.as_nanos() as f64 * factor).max(0.0);
+            scaled as u64
+        };
+        Duration::from_nanos(nanos).min(self.max_backoff)
     }
 
     /// 纯函数：仅指数退避（不含抖动），供诊断与文档使用。
@@ -123,6 +133,11 @@ impl RetryPolicy {
     ///
     /// 不可重试的错误立即返回；可重试错误在 `max_attempts` 与 `deadline` 内退避重试，
     /// deadline 耗尽时返回 [`TaosError::Timeout`]。
+    /// # Errors
+    ///
+    /// - 不可重试错误发生时立即原样返回；
+    /// - 达到 `max_attempts` 仍失败时返回末次错误；
+    /// - `deadline` 耗尽时返回 [`TaosError::Timeout`]。
     pub async fn run<T, F, Fut>(&self, mut op: F) -> TaosResult<T>
     where
         F: FnMut() -> Fut,
@@ -163,17 +178,27 @@ impl RetryPolicy {
 fn next_unit_sample() -> f64 {
     let mut state = JITTER_STATE.load(Ordering::Relaxed);
     if state == 0 {
-        state = SystemTime::now()
+        #[expect(
+            clippy::as_conversions,
+            clippy::cast_possible_truncation,
+            reason = "伪随机种子仅需时间戳低 64 位熵，截断属预期行为"
+        )]
+        let seed = SystemTime::now()
             .duration_since(UNIX_EPOCH)
-            .map(|elapsed| elapsed.as_nanos() as u64)
-            .unwrap_or(0x9E37_79B9_7F4A_7C15)
-            | 1;
+            .map_or(0x9E37_79B9_7F4A_7C15, |elapsed| elapsed.as_nanos() as u64);
+        state = seed | 1;
     }
     state ^= state << 13;
     state ^= state >> 7;
     state ^= state << 17;
     JITTER_STATE.store(state, Ordering::Relaxed);
-    (state >> 11) as f64 / (1u64 << 53) as f64
+    #[expect(
+        clippy::as_conversions,
+        clippy::cast_precision_loss,
+        reason = "53-bit 尾数归一化到 [0, 1) 无有效精度损失"
+    )]
+    let unit = (state >> 11) as f64 / (1u64 << 53) as f64;
+    unit
 }
 
 #[cfg(test)]

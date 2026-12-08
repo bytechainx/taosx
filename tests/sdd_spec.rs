@@ -2,7 +2,12 @@
     clippy::unwrap_used,
     clippy::expect_used,
     clippy::panic,
-    clippy::unreachable
+    clippy::unreachable,
+    reason = "集成测试允许使用 unwrap/expect/panic/unreachable 快速失败"
+)]
+#![expect(
+    clippy::doc_markdown,
+    reason = "文件头含机器解析的 SPEC-MAP 映射行，需保持原文不插入反引号"
 )]
 //! SDD 规格对照（特性 002）：把 `docs/标准.md` 的章节条款转成可执行断言。
 //!
@@ -215,9 +220,8 @@ async fn assert_resource_governance() {
 
     // 有界查询流：chunk_hint = 0 拒绝；行数与 chunk_hint 可观测。
     // TaosQueryStream 未实现 Debug，无法用 expect_err，改 match 提取错误。
-    let error = match TaosQueryStream::from_rows_chunked(vec![], 0) {
-        Err(error) => error,
-        Ok(_) => panic!("chunk_hint = 0 必须拒绝"),
+    let Err(error) = TaosQueryStream::from_rows_chunked(vec![], 0) else {
+        panic!("chunk_hint = 0 必须拒绝");
     };
     assert!(matches!(error, TaosError::Invalid(_)), "{error:?}");
     let stream = TaosQueryStream::from_rows_chunked(
@@ -324,7 +328,7 @@ async fn assert_acceptance() {
     assert!(!stats.closed);
     assert!(pool.liveness());
     assert!(!pool.is_closed());
-    assert!(!pool.metrics_prometheus().is_empty());
+    assert_ne!(pool.metrics_prometheus(), "");
     pool.close().await.expect("关闭");
     assert_eq!(pool.stats().in_flight, 0);
     assert!(pool.stats().closed);

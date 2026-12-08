@@ -2,11 +2,12 @@
     clippy::unwrap_used,
     clippy::expect_used,
     clippy::panic,
-    clippy::unreachable
+    clippy::unreachable,
+    reason = "集成测试允许使用 unwrap/expect/panic/unreachable 快速失败"
 )]
 //! 原生 WS `conn` 会话握手的离线用例（阶段 1）。
 //!
-//! TDengine 的 `/rest/ws` 是**两步协议**：先发 `{"action":"conn",…}` 建会话，服务端回
+//! `TDengine` 的 `/rest/ws` 是**两步协议**：先发 `{"action":"conn",…}` 建会话，服务端回
 //! `code == 0` 后才接受 `{"action":"query",…}`；未握手时服务端对所有请求回
 //! `code:65535`（"server not connected"）。本文件用本地 accept 侧 mock（无需新依赖）
 //! 覆盖四类判据：

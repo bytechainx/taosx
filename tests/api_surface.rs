@@ -2,7 +2,8 @@
     clippy::unwrap_used,
     clippy::expect_used,
     clippy::panic,
-    clippy::unreachable
+    clippy::unreachable,
+    reason = "集成测试允许使用 unwrap/expect/panic/unreachable 快速失败"
 )]
 //! 公共 API 表面与线程安全契约。
 
@@ -65,7 +66,7 @@ fn client_is_clone_and_alias_of_pool() {
     assert_clone::<TaosConfigBuilder>();
 
     let pool = TaosPool::new(TaosConfig::default()).expect("离线构造");
-    let client: TaosClient = pool.clone();
+    let client: TaosClient = pool;
     let handle: TaosClient = client.client();
     assert_eq!(handle.config().port, 6041);
     assert_eq!(handle.precision(), TsPrecision::Ms);
@@ -90,7 +91,8 @@ fn hard_limits_are_documented_and_ordered() {
             HARD_MAX_BATCH_BYTES,
             HARD_MAX_RESPONSE_BYTES,
             HARD_MAX_QUERY_ROWS,
-            HARD_MAX_CLOSE_TIMEOUT.as_millis() as usize,
+            usize::try_from(HARD_MAX_CLOSE_TIMEOUT.as_millis())
+                .expect("close_timeout ms 适合 usize"),
         ));
     assert!(in_flight > 0, "并发硬上限必须为正");
     assert!(
@@ -161,9 +163,10 @@ fn free_functions_are_reachable_from_crate_root() {
     let config = TaosConfig::default();
     assert_eq!(build_native_ws_url(&config), "ws://127.0.0.1:6041/rest/ws");
     validate_mode(&config).expect("默认传输模式合法");
-    assert!(build_insert_sql_chunks("ticks", &[], TsPrecision::Ms, 10)
-        .expect("空输入")
-        .is_empty());
+    assert_eq!(
+        build_insert_sql_chunks("ticks", &[], TsPrecision::Ms, 10).expect("空输入"),
+        Vec::<String>::new()
+    );
     // 函数指针与异步签名可绑定（编译期契约）。ws_probe_totals 的数值校验
     // 由独立异步用例 ws_probe_totals_counts_failed_probe 承担（需触发真实探测）。
     let _ = build_native_ws_url;

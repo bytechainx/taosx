@@ -1,16 +1,16 @@
-//! `taosx` 错误类型与 TDengine / HTTP 错误映射。
+//! `taosx` 错误类型与 `TDengine` / HTTP 错误映射。
 //!
 //! 设计要点：
 //!
-//! - 远端业务错误统一落在 [`TaosError::Backend`]，并**保留 TDengine 响应中的
-//!   数字 `code` 字段**（`0` 表示无错误码可用）。TDengine REST 响应里的 `code`
+//! - 远端业务错误统一落在 [`TaosError::Backend`]，并**保留 `TDengine` 响应中的
+//!   数字 `code` 字段**（`0` 表示无错误码可用）。`TDengine` REST 响应里的 `code`
 //!   是驱动级错误码：正数表示服务端拒绝（语法、表不存在、认证失败等），非正数
 //!   表示客户端/内部错误，二者都不可重试；唯一例外是 `896`（服务端繁忙/超时），
 //!   它被映射为可重试的 [`TaosError::Unavailable`]。
-//! - 错误消息只保留 TDengine 错误码、HTTP 状态码与服务端结构化 `desc`（截断至
+//! - 错误消息只保留 `TDengine` 错误码、HTTP 状态码与服务端结构化 `desc`（截断至
 //!   256 字符，便于诊断）；**原始响应正文与凭据一律不入消息**，避免随日志外泄。
 
-/// TDengine 服务端繁忙/超时错误码（可重试）。
+/// `TDengine` 服务端繁忙/超时错误码（可重试）。
 const TDCODE_BUSY: i32 = 896;
 /// TDengine「表不存在」错误码（`0x2603`）。
 const TDCODE_TABLE_NOT_EXIST: i32 = 0x2603;
@@ -27,18 +27,18 @@ pub enum TaosError {
     /// 连接建立或维护失败（远端不可达、被拒绝、连接被中断）。
     #[error("连接失败: {0}")]
     Connection(String),
-    /// 远端返回业务或协议错误；`code` 为 TDengine 错误码（`0` = 无可用错误码）。
+    /// 远端返回业务或协议错误；`code` 为 `TDengine` 错误码（`0` = 无可用错误码）。
     #[error("远端返回错误(code={code}): {message}")]
     Backend {
-        /// TDengine 响应中的数字错误码。
+        /// `TDengine` 响应中的数字错误码。
         code: i32,
         /// 中文错误说明（不含 SQL 片段与响应正文）。
         message: String,
     },
-    /// 远端暂时不可用（HTTP 429 / 5xx 或 TDengine 繁忙码），重试有机会成功。
+    /// 远端暂时不可用（HTTP 429 / 5xx 或 `TDengine` 繁忙码），重试有机会成功。
     #[error("远端暂时不可用: {0}")]
     Unavailable(String),
-    /// 序列化或解析失败（例如响应不是合法 TDengine JSON）。
+    /// 序列化或解析失败（例如响应不是合法 `TDengine` JSON）。
     #[error("序列化失败: {0}")]
     Serialization(String),
     /// 网络或底层 I/O 失败。
@@ -68,7 +68,7 @@ impl TaosError {
         }
     }
 
-    /// 由 TDengine 数字错误码构造错误（保留源码的语义分类）。
+    /// 由 `TDengine` 数字错误码构造错误（保留源码的语义分类）。
     ///
     /// 映射规则：
     ///
@@ -105,13 +105,12 @@ impl TaosError {
         };
         match status {
             408 => Self::Timeout(message),
-            429 => Self::Unavailable(message),
-            500..=599 => Self::Unavailable(message),
+            429 | 500..=599 => Self::Unavailable(message),
             _ => Self::Backend { code: 0, message },
         }
     }
 
-    /// 携带的 TDengine 错误码（仅 [`TaosError::Backend`] 可能返回）。
+    /// 携带的 `TDengine` 错误码（仅 [`TaosError::Backend`] 可能返回）。
     #[must_use]
     pub fn taos_code(&self) -> Option<i32> {
         match self {
@@ -149,7 +148,7 @@ impl TaosError {
         }
     }
 
-    /// 替换错误消息并保留分类与 TDengine 错误码（用于补充上下文）。
+    /// 替换错误消息并保留分类与 `TDengine` 错误码（用于补充上下文）。
     #[must_use]
     pub fn with_message(self, message: impl Into<String>) -> Self {
         let message = message.into();
@@ -292,7 +291,7 @@ mod tests {
         );
     }
 
-    /// P1-2 补充：Io with_message 保留原始错误 kind。
+    /// P1-2 补充：Io `with_message` 保留原始错误 kind。
     #[test]
     fn with_message_io_preserves_error_kind() {
         let original = TaosError::Io(std::io::Error::new(std::io::ErrorKind::TimedOut, "超时"));

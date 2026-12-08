@@ -106,6 +106,14 @@ pub struct WriteBatcher {
     inner: Arc<Mutex<Inner>>,
 }
 
+impl std::fmt::Debug for WriteBatcher {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("WriteBatcher")
+            .field("pool", &self.pool)
+            .finish_non_exhaustive()
+    }
+}
+
 impl WriteBatcher {
     /// 绑定池与目标超级表。
     #[must_use]
@@ -140,6 +148,10 @@ impl WriteBatcher {
     /// 若该刷写 future 在 `.await` 点被取消（如外层 `select!` / `timeout` 丢弃），
     /// 这批点随之丢失，不会回到缓冲或 pending。调用方须自行保证不取消进行中的
     /// `push`，或接受丢失（与模块级文档「非 exactly-once」一致）。
+    /// # Errors
+    ///
+    /// 批处理器已关闭/关闭中返回 [`TaosError::Closed`]；存在未恢复 pending 返回
+    /// [`TaosError::Unavailable`]；触发自动刷写时底层写入错误原样透传。
     pub async fn push(&self, point: TaosPoint) -> TaosResult<()> {
         let mut guard = self.inner.lock().await;
         if guard.closed || guard.closing {
@@ -165,6 +177,10 @@ impl WriteBatcher {
     /// 刷空缓冲。
     ///
     /// 在 `close()` 进行中（`closing` 已置位）时拒绝刷写，避免并发刷写干扰关闭流程。
+    /// # Errors
+    ///
+    /// 批处理器已关闭/关闭中返回 [`TaosError::Closed`]；存在未恢复 pending 返回
+    /// [`TaosError::Unavailable`]；底层写入失败时透传错误并记录未确认 pending。
     pub async fn flush(&self) -> TaosResult<BatchWriteReport> {
         let mut guard = self.inner.lock().await;
         if guard.closed || guard.closing {
@@ -190,6 +206,9 @@ impl WriteBatcher {
     /// `push()` 或 `flush()` 都将被拒绝（返回 `Closed`），消除原实现中无锁
     /// `flush_batch` 窗口期内并发 push 数据被静默丢失的竞态缺陷。失败路径会清除
     /// `closing` 以允许外部恢复后重试。
+    /// # Errors
+    ///
+    /// 存在未恢复 pending 或末次刷写部分/全部失败时返回 [`BatcherCloseError`]，且不标记已关闭。
     pub async fn close(&self) -> Result<BatchWriteReport, BatcherCloseError> {
         let mut guard = self.inner.lock().await;
         if guard.closed {
@@ -246,6 +265,10 @@ impl WriteBatcher {
     }
 
     /// 取出未确认点交给 durable recovery owner；转移后清除 pending，可继续写入。
+    ///
+    /// # Errors
+    ///
+    /// 当前不存在未恢复 pending 时返回 [`TaosError::Invalid`]。
     pub async fn take_pending(&self) -> TaosResult<Vec<TaosPoint>> {
         let mut guard = self.inner.lock().await;
         match guard.failed_pending.take() {
@@ -257,6 +280,10 @@ impl WriteBatcher {
     }
 
     /// 确认调用方已在外部完成恢复；清除 pending 且不返回点。
+    ///
+    /// # Errors
+    ///
+    /// 当前不存在未恢复 pending 时返回 [`TaosError::Invalid`]。
     pub async fn ack_pending(&self) -> TaosResult<()> {
         let mut guard = self.inner.lock().await;
         if guard.failed_pending.is_none() {
@@ -329,8 +356,7 @@ fn close_report_from(inner: &Inner, last_flush: BatchWriteReport) -> BatcherClos
     let pending = inner
         .failed_pending
         .as_ref()
-        .map(|pending| pending.points.len())
-        .unwrap_or(0);
+        .map_or(0, |pending| pending.points.len());
     BatcherCloseReport {
         total_accepted: inner.total_accepted,
         total_failed: inner.total_failed,
@@ -493,7 +519,7 @@ mod tests {
     }
 
     /// 创建 mock 服务器：前 `quick` 个响应立即返回，最后一个响应在 barrier 同步后、
-    /// `go` 通知后返回。用于确定性复现 close() 窗口期竞态。
+    /// `go` 通知后返回。用于确定性复现 `close()` 窗口期竞态。
     async fn serve_sequence_with_delayed_last(
         quick: Vec<&'static str>,
         delayed: &'static str,
@@ -537,10 +563,10 @@ mod tests {
         port
     }
 
-    /// 确定性复现 P0-1 竞态：close() 无锁 flush 窗口期内并发 push 的数据被静默丢失。
+    /// 确定性复现 P0-1 竞态：`close()` 无锁 flush 窗口期内并发 push 的数据被静默丢失。
     ///
-    /// 场景：close() 在 flush_batch（无锁网络 I/O）期间，另一个 task 的 push()
-    /// 因 `guard.closed` 仍为 `false` 而成功写入 buffer，但 close() 重获锁后不检查
+    /// 场景：`close()` 在 `flush_batch`（无锁网络 I/O）期间，另一个 task 的 `push()`
+    /// 因 `guard.closed` 仍为 `false` 而成功写入 buffer，但 `close()` 重获锁后不检查
     /// buffer，直接设 `closed = true`，导致该数据永久静默丢失。
     #[tokio::test]
     async fn close_window_concurrent_push_rejected_not_silently_lost() {
@@ -551,8 +577,8 @@ mod tests {
         let port = serve_sequence_with_delayed_last(
             vec![CREATE_OK, DESCRIBE_OK],
             INSERT_OK,
-            go.clone(),
-            ready.clone(),
+            Arc::clone(&go),
+            Arc::clone(&ready),
         )
         .await;
 
@@ -565,7 +591,7 @@ mod tests {
             .expect("init push");
 
         // 后台 spawn close() — insert 将阻塞在 ready barrier + go 通知处
-        let b = batcher.clone();
+        let b = Arc::clone(&batcher);
         let close_handle = tokio::spawn(async move { b.close().await });
 
         // barrier 同步：确保 close 已发送 INSERT 请求、进入 flush_batch 等待

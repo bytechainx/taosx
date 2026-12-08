@@ -1,9 +1,9 @@
-//! TDengine 协议线格式（wire）数值与时间键安全原语。
+//! `TDengine` 协议线格式（wire）数值与时间键安全原语。
 //!
 //! 保持零内部依赖（严禁依赖 `type/*` 领域仓），仅提供协议层无损承载与碰撞防护辅助：
 //! - [`RawDecimal`]：定点数原始载体（`mantissa × 10^-scale`，约束 `scale <= 18`）；
 //! - [`format_i64_safe_json_str`]：64 位整数安全转十进制字符串，规避下游 JSON/JS 浮点 53 位精度截断；
-//! - [`check_same_ns_collision`]：同序列键下的同纳秒多事件碰撞检测，避免 TDengine 主键静默覆盖。
+//! - [`check_same_ns_collision`]：同序列键下的同纳秒多事件碰撞检测，避免 `TDengine` 主键静默覆盖。
 
 use std::collections::BTreeSet;
 use std::fmt;
@@ -13,7 +13,7 @@ use crate::error::{TaosError, TaosResult};
 /// [`RawDecimal`] 允许的最大小数位数（`scale <= 18`）。
 pub const MAX_RAW_DECIMAL_SCALE: u8 = 18;
 
-/// TDengine 定点数原始线格式载体（数值等于 `mantissa × 10^-scale`）。
+/// `TDengine` 定点数原始线格式载体（数值等于 `mantissa × 10^-scale`）。
 ///
 /// 保持无损整型尾数与小数位分离，供消费仓无损转换为领域定点数类型；
 /// `scale` 上限为 [`Self::MAX_SCALE`]（18）。
@@ -94,7 +94,7 @@ pub fn format_i64_safe_json_str(v: i64) -> String {
 
 /// 检测同序列键下是否存在同纳秒时间戳碰撞。
 ///
-/// TDengine 单张子表以 `ts` 作为唯一主键，相同 `(series_key, timestamp_ns)`
+/// `TDengine` 单张子表以 `ts` 作为唯一主键，相同 `(series_key, timestamp_ns)`
 /// 写入会按库 `UPDATE` 策略静默覆盖或丢弃。本函数在写入前检查给定批次中的
 /// `(series_key, timestamp_ns)` 二元组：同一 `series_key` 出现重复纳秒时间戳时
 /// 立即返回 [`TaosError::Invalid`]；不同 `series_key` 共享同一纳秒允许通过。

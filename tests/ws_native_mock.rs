@@ -2,7 +2,8 @@
     clippy::unwrap_used,
     clippy::expect_used,
     clippy::panic,
-    clippy::unreachable
+    clippy::unreachable,
+    reason = "集成测试允许使用 unwrap/expect/panic/unreachable 快速失败"
 )]
 //! 原生 WebSocket 层离线 mock 测试（P1-5 覆盖补全）。
 //!
@@ -95,7 +96,7 @@ fn ws_config(port: u16) -> TaosConfig {
     }
 }
 
-/// Text 帧：`conn`、`query` 均回 Text 帧，exec_sql_ws 应保留元数据并返回完整行。
+/// Text 帧：`conn`、`query` 均回 Text 帧，`exec_sql_ws` 应保留元数据并返回完整行。
 #[tokio::test]
 async fn ws_text_frame_returns_body() {
     let query_text = r#"{"code":0,"action":"query","id":1,"is_update":false,"fields_count":1,"fields_names":["server_version()"],"fields_types":[4],"fields_lengths":[4],"precision":0,"unknown_metadata":{"text":"源字段","value":17}}"#;
@@ -140,7 +141,7 @@ async fn ws_text_frame_returns_body() {
     );
 }
 
-/// Binary 帧：`conn` 回 Text、`query` 回 Binary，exec_sql_ws 应保留解码元数据并返回完整行。
+/// Binary 帧：`conn` 回 Text、`query` 回 Binary，`exec_sql_ws` 应保留解码元数据并返回完整行。
 #[tokio::test]
 async fn ws_binary_frame_returns_decoded_body() {
     let query_text = r#"{"code":0,"action":"query","id":1,"is_update":false,"fields_count":1,"fields_names":["server_version()"],"fields_types":[4],"fields_lengths":[4],"precision":0,"unknown_metadata":{"text":"源字段","value":17}}"#;

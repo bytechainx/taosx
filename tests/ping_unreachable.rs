@@ -2,7 +2,8 @@
     clippy::unwrap_used,
     clippy::expect_used,
     clippy::panic,
-    clippy::unreachable
+    clippy::unreachable,
+    reason = "集成测试允许使用 unwrap/expect/panic/unreachable 快速失败"
 )]
 //! 不可达地址的失败路径：`ping` / `connect` / 原生 WS 必须返回 `Err`，`health_check` 给出未就绪信封。
 
@@ -94,7 +95,7 @@ async fn health_check_wraps_unreachable_as_not_ready() {
     assert!(!health.ready);
     assert!(!health.is_ready());
     assert!(health.server_version.is_none());
-    assert!(!health.detail.is_empty());
+    assert_ne!(health.detail, "");
     assert!(!health.detail.contains("SELECT"), "详情不得包含 SQL 片段");
     assert!(pool.metrics().health_not_ready >= 1);
 }

@@ -84,6 +84,12 @@ struct Inner {
     panic_on_flush: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FlushMode {
+    Normal,
+    Close,
+}
+
 /// 异步读批处理器。
 ///
 /// `query()`、`flush()` 和 `close()` 需要启用了时间驱动的 Tokio 运行时上下文。
@@ -92,6 +98,14 @@ pub struct ReadBatcher {
     pool: TaosPool,
     inner: Arc<Mutex<Inner>>,
     flushing: Arc<AsyncMutex<()>>,
+}
+
+impl std::fmt::Debug for ReadBatcher {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ReadBatcher")
+            .field("pool", &self.pool)
+            .finish_non_exhaustive()
+    }
 }
 
 impl ReadBatcher {
@@ -122,6 +136,10 @@ impl ReadBatcher {
     /// 取消后,待发请求仍会随窗口下发,已开始的刷写会继续完成。
     /// 结果发送失败被静默忽略。需要「取消即撤单」语义的调用方应直接使用
     /// [`crate::TaosPool::query_series`]。
+    /// # Errors
+    ///
+    /// 缺少 Tokio 运行时返回 [`TaosError::Unavailable`]；批处理器已关闭/关闭中返回
+    /// [`TaosError::Closed`]；底层查询失败时透传对应的 [`TaosError`]。
     pub async fn query(
         &self,
         table: &str,
@@ -165,14 +183,14 @@ impl ReadBatcher {
                     };
                     // 前一刷写可能在取消信号与获取锁的两次轮询之间排空旧批次。
                     if matches!(cancelled.try_recv(), Err(oneshot::error::TryRecvError::Empty)) {
-                        let _ = batcher.run_flush(&timer_handle, flush, false).await;
+                        let _ = batcher.run_flush(&timer_handle, flush, FlushMode::Normal).await;
                     }
                 });
                 }
                 flush
             };
         if let Some(flush) = flush {
-            let _ = self.run_flush(&handle, flush, false).await;
+            let _ = self.run_flush(&handle, flush, FlushMode::Normal).await;
         }
         received
             .await
@@ -182,15 +200,23 @@ impl ReadBatcher {
     /// 立即排空待发队列;无待发返回空报告,另一刷写进行中时等待其完成后重试。
     ///
     /// `close()` 进行中(尚未置 `closed`)仍允许排空;`closed` 后返回 `Closed`。
+    ///
+    /// # Errors
+    ///
+    /// 缺少 Tokio 运行时或刷写任务中止返回 [`TaosError::Unavailable`]；已关闭返回 [`TaosError::Closed`]。
     pub async fn flush(&self) -> TaosResult<ReadBatchReport> {
         let handle = runtime_handle()?;
         let flush = Arc::clone(&self.flushing).lock_owned().await;
-        self.run_flush(&handle, flush, false).await
+        self.run_flush(&handle, flush, FlushMode::Normal).await
     }
 
     /// 排空并关闭:在途刷写完成后对剩余待发做最后一次下发,随后拒绝新 `query`。
     ///
     /// 取消等待不会中止排空。关闭进行中的调用共享同一结果，关闭完成后返回空报告。
+    ///
+    /// # Errors
+    ///
+    /// 缺少 Tokio 运行时或关闭排空任务异常中止返回 [`TaosError::Unavailable`]。
     pub async fn close(&self) -> TaosResult<ReadBatchReport> {
         let handle = runtime_handle()?;
         let mut completion = {
@@ -206,7 +232,9 @@ impl ReadBatcher {
                     let close_handle = handle.clone();
                     handle.spawn(async move {
                         let flush = Arc::clone(&batcher.flushing).lock_owned().await;
-                        let result = batcher.run_flush(&close_handle, flush, true).await;
+                        let result = batcher
+                            .run_flush(&close_handle, flush, FlushMode::Close)
+                            .await;
                         done.send_replace(Some(result.map_err(|_| ())));
                     });
                     completion
@@ -224,13 +252,17 @@ impl ReadBatcher {
 
     /// 当前待发请求数。
     pub async fn pending_len(&self) -> usize {
-        lock_inner(&self.inner).pending.len()
+        let len = lock_inner(&self.inner).pending.len();
+        std::future::ready(len).await
     }
 
     /// 会话累计 `(ok, failed)` 请求数。
     pub async fn totals(&self) -> (usize, usize) {
-        let guard = lock_inner(&self.inner);
-        (guard.total_ok, guard.total_failed)
+        let totals = {
+            let guard = lock_inner(&self.inner);
+            (guard.total_ok, guard.total_failed)
+        };
+        std::future::ready(totals).await
     }
 
     fn task_context(&self) -> Self {
@@ -245,15 +277,16 @@ impl ReadBatcher {
         &self,
         handle: &Handle,
         flush: OwnedMutexGuard<()>,
-        close: bool,
+        mode: FlushMode,
     ) -> TaosResult<ReadBatchReport> {
+        let should_close = mode == FlushMode::Close;
         let taken = {
             let mut guard = lock_inner(&self.inner);
             if guard.closed {
                 return Err(closed_error());
             }
             if guard.pending.is_empty() {
-                guard.closed |= close;
+                guard.closed |= should_close;
                 return Ok(ReadBatchReport::default());
             }
             // 丢弃发送端，取消旧批次的窗口，包含还在等待刷写锁的窗口任务。
@@ -264,7 +297,7 @@ impl ReadBatcher {
         let settlement = BatchSettlementGuard {
             inner: Arc::clone(&self.inner),
             taken: Some(taken),
-            close,
+            close: should_close,
         };
         let pool = self.pool.clone();
         let task = async move {
@@ -279,12 +312,10 @@ impl ReadBatcher {
                 })
                 .collect::<Vec<_>>();
             #[cfg(test)]
-            // 仅在测试路径注入刷写后端 panic 以验证取消与结算异常清理
-            #[allow(clippy::panic)]
-            if std::mem::take(&mut lock_inner(&settlement.inner).panic_on_flush) {
-                // PANIC: 仅在 #[cfg(test)] 下由单元测试显式置位 panic_on_flush 时触发故障注入
-                panic!("注入 run_flush 后端异常");
-            }
+            assert!(
+                !std::mem::take(&mut lock_inner(&settlement.inner).panic_on_flush),
+                "注入 run_flush 后端异常"
+            );
             let outcomes = pool.query_series_batch(&queries).await;
             settlement.settle(outcomes)
         };
@@ -462,6 +493,14 @@ mod tests {
 
     #[test]
     fn operations_without_runtime_do_not_change_state() {
+        fn check<T>(result: Poll<TaosResult<T>>) {
+            assert!(matches!(
+                result,
+                Poll::Ready(Err(TaosError::Unavailable(message)))
+                    if message == "ReadBatcher 需要在 Tokio 运行时上下文中执行"
+            ));
+        }
+
         let batcher = ReadBatcher::new(
             TaosPool::new(TaosConfig::default()).expect("连接池"),
             ReadBatcherConfig::default(),
@@ -474,13 +513,6 @@ mod tests {
             reply,
         });
 
-        fn check<T>(result: Poll<TaosResult<T>>) {
-            assert!(matches!(
-                result,
-                Poll::Ready(Err(TaosError::Unavailable(message)))
-                    if message == "ReadBatcher 需要在 Tokio 运行时上下文中执行"
-            ));
-        }
         let mut cx = Context::from_waker(Waker::noop());
         check(std::pin::pin!(batcher.query("btc", 0, 1)).poll(&mut cx));
         check(std::pin::pin!(batcher.flush()).poll(&mut cx));

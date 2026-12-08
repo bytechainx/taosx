@@ -1,4 +1,4 @@
-//! TDengine 连接配置（`TaosConfig` / `TaosConfigBuilder`）。
+//! `TDengine` 连接配置（`TaosConfig` / `TaosConfigBuilder`）。
 //!
 //! 配置来源与优先级：
 //!
@@ -105,7 +105,7 @@ pub const HARD_MAX_WRITE_MAX_ATTEMPTS: u32 = 10;
 /// 库名校验与 `client` 模块的标识符校验共用同一上界，避免两处校验逻辑漂移。
 pub(crate) const MAX_IDENT_BYTES: usize = 192;
 
-/// TDengine 客户端配置。
+/// `TDengine` 客户端配置。
 ///
 /// 所有字段均为 `pub`，可直接用结构体字面量 + `..Default::default()` 构造；
 /// 唯一敏感字段 `password` 的 `Debug` 输出被脱敏，且不从 TOML 反序列化。
@@ -219,6 +219,10 @@ impl TaosConfig {
     ///
     /// 加载后立即 [`validate`](Self::validate)；任一变量取值非法都会 fail-closed，
     /// 且错误只报告变量名、不回显取值。
+    ///
+    /// # Errors
+    ///
+    /// 环境变量解析失败或配置未通过 [`Self::validate`] 时返回 [`TaosError::Config`]。
     pub fn from_env() -> TaosResult<Self> {
         let mut config = Self::default();
         config.apply_env_overrides()?;
@@ -230,6 +234,11 @@ impl TaosConfig {
     ///
     /// 期望 `schema_version = 1` + 扁平字段；`password` 只允许空占位，非空值一律
     /// 拒绝，避免密钥进入版本库。
+    ///
+    /// # Errors
+    ///
+    /// TOML 语法错误、`schema_version` 不合法、包含非空 `password` 或未通过 [`Self::validate`]
+    /// 时返回 [`TaosError::Config`]。
     pub fn from_toml(text: &str) -> TaosResult<Self> {
         let mut root: toml::Table = toml::from_str(text)
             .map_err(|error| TaosError::Config(format!("TOML 解析失败: {}", error.message())))?;
@@ -273,6 +282,10 @@ impl TaosConfig {
     }
 
     /// 从 TOML 文件读取；语义同 [`TaosConfig::from_toml`]。
+    ///
+    /// # Errors
+    ///
+    /// 文件读取失败或内容未通过 [`TaosConfig::from_toml`] 校验时返回 [`TaosError::Config`]。
     pub fn from_toml_file(path: impl AsRef<Path>) -> TaosResult<Self> {
         let text = std::fs::read_to_string(path.as_ref()).map_err(|error| {
             TaosError::Config(format!(
@@ -288,6 +301,10 @@ impl TaosConfig {
     ///
     /// 覆盖硬上限（[`HARD_MAX_IN_FLIGHT`] 等）、超时、主机/端口、备用主机、
     /// 库名标识符、TLS 与远程认证要求。
+    ///
+    /// # Errors
+    ///
+    /// 任一字段越界、格式非法或违反远程安全约束时返回 [`TaosError::Config`]。
     pub fn validate(&self) -> TaosResult<()> {
         if self.max_in_flight < 1 || self.max_in_flight > HARD_MAX_IN_FLIGHT {
             return Err(TaosError::Config(format!(
@@ -485,7 +502,7 @@ mod tests {
         assert_eq!(config.port, DEFAULT_PORT);
         assert_eq!(config.user, DEFAULT_USER);
         assert_eq!(config.database, DEFAULT_DATABASE);
-        assert!(config.password.is_empty());
+        assert_eq!(config.password, "");
         assert_eq!(config.rest_sql_url(), "http://127.0.0.1:6041/rest/sql");
         assert_eq!(config.native_ws_url(), "ws://127.0.0.1:6041/rest/ws");
         config.validate().expect("默认配置必须有效");
@@ -523,13 +540,13 @@ write_max_attempts = 3
         .expect("TOML 解析必须成功");
         assert_eq!(config.database, "macro_data");
         assert_eq!(config.user, "writer");
-        assert_eq!(config.timeout, Duration::from_millis(15000));
+        assert_eq!(config.timeout, Duration::from_secs(15));
         assert_eq!(config.precision, Some(TsPrecision::Ns));
         assert_eq!(config.transport, TransportMode::NativeWs);
         assert_eq!(config.max_in_flight, 32);
         assert_eq!(config.hosts, vec!["127.0.0.2".to_owned()]);
         assert_eq!(config.write_max_attempts, 3);
-        assert!(config.password.is_empty());
+        assert_eq!(config.password, "");
     }
 
     #[test]
@@ -855,8 +872,8 @@ write_max_attempts = 3
         );
     }
 
-    /// P2-1: timeout / acquire_timeout 超过 HARD_MAX_TIMEOUT 必须 fail-fast，
-    /// 错误消息模式对齐 close_timeout 分支（含字段名、上限与实际值）。
+    /// P2-1: timeout / `acquire_timeout` 超过 `HARD_MAX_TIMEOUT` 必须 fail-fast，
+    /// 错误消息模式对齐 `close_timeout` 分支（含字段名、上限与实际值）。
     #[test]
     fn timeout_over_hard_max_reports_upper_bound() {
         let over_timeout = TaosConfig {
@@ -900,7 +917,7 @@ write_max_attempts = 3
         at_limit.validate().expect("等于上限必须通过");
     }
 
-    /// P2-2: write_max_attempts 超过 HARD_MAX_WRITE_MAX_ATTEMPTS 必须 fail-fast，
+    /// P2-2: `write_max_attempts` 超过 `HARD_MAX_WRITE_MAX_ATTEMPTS` 必须 fail-fast，
     /// 错误消息含字段名与上限值。
     #[test]
     fn write_max_attempts_over_hard_max_reports_upper_bound() {
@@ -959,6 +976,6 @@ write_max_attempts = 3
         // 空字符串 password 仍然放行（既有语义不变）。
         let config = TaosConfig::from_toml("schema_version = 1\npassword = \"\"\n")
             .expect("空字符串 password 必须放行");
-        assert!(config.password.is_empty());
+        assert_eq!(config.password, "");
     }
 }

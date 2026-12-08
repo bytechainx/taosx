@@ -1,6 +1,6 @@
-//! TDengine 写入点 DTO 与建表/查询所需的最小技术行表示。
+//! `TDengine` 写入点 DTO 与建表/查询所需的最小技术行表示。
 
-/// TDengine 写入点。
+/// `TDengine` 写入点。
 ///
 /// 该类型只描述当前物理表协议：一个纳秒时间戳、一个 tag 值（写入 `symbol`
 /// tag）和两个 `NCHAR` 单元格（第 0、1 项分别写入 `bid`、`ask` 列）。列名仅为
@@ -99,7 +99,7 @@ mod tests {
         assert_eq!(metric.supertable, "runtime_metrics");
         assert_eq!(metric.subtable, "runtime_metrics_ingest");
         assert_eq!(metric.metric_name, "ingest_latency_ms");
-        assert_eq!(metric.value, 12.5);
+        assert_eq!(metric.value.to_bits(), 12.5_f64.to_bits());
         assert_eq!(metric.labels_json, r#"{"env":"prod"}"#);
         assert_eq!(metric.component, "ingest");
         assert_eq!(metric.source_id, "node_1");

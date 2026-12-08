@@ -1,4 +1,4 @@
-//! TDengine REST 生产客户端（默认 6041）：池背压、批量写入、健康检查。
+//! `TDengine` REST 生产客户端（默认 6041）：池背压、批量写入、健康检查。
 //!
 //! - 传输：`reqwest`，端点 `POST http(s)://host:port/rest/sql[/database]`，Basic 认证。
 //! - 并发：`max_in_flight` 信号量 + in-flight 计数 + 关闭排空。
@@ -42,16 +42,13 @@ pub use types::{
     TaosExecResult, TaosHealth, TaosNullableExecResult, TaosPoolStats,
 };
 
-use self::response::{parse_taos_json, read_response_limited, validate_decimal_schema};
-use self::sql::{validate_ident, validate_stable_ident};
-
 /// 关闭标记位（`state` 最高位）。
 const CLOSED_BIT: usize = 1usize << (usize::BITS - 1);
 /// in-flight 计数掩码（`state` 低位）。
 const IN_FLIGHT_MASK: usize = !CLOSED_BIT;
 
 /// CA 文件读取失败 → 配置错误（同步/异步路径共用消息）。
-fn tls_ca_read_error(path: &std::path::Path, error: std::io::Error) -> TaosError {
+fn tls_ca_read_error(path: &std::path::Path, error: &std::io::Error) -> TaosError {
     TaosError::Config(format!(
         "无法读取 TLS CA `{}`（{}）",
         path.display(),
@@ -81,7 +78,7 @@ fn assemble_http_client(
 /// 构建 HTTP 客户端（同步路径：`std::fs` 读 CA，供 [`TaosPool::new`] 使用）。
 fn build_http_client(config: &TaosConfig) -> TaosResult<reqwest::Client> {
     let ca_pem = match &config.tls_ca_file {
-        Some(path) => Some(std::fs::read(path).map_err(|error| tls_ca_read_error(path, error))?),
+        Some(path) => Some(std::fs::read(path).map_err(|error| tls_ca_read_error(path, &error))?),
         None => None,
     };
     assemble_http_client(config, ca_pem)
@@ -96,14 +93,14 @@ async fn build_http_client_async(config: &TaosConfig) -> TaosResult<reqwest::Cli
             let read = tokio::task::spawn_blocking(move || std::fs::read(&owned))
                 .await
                 .map_err(|error| TaosError::Io(std::io::Error::other(error)))?;
-            Some(read.map_err(|error| tls_ca_read_error(path, error))?)
+            Some(read.map_err(|error| tls_ca_read_error(path, &error))?)
         }
         None => None,
     };
     assemble_http_client(config, ca_pem)
 }
 
-/// TDengine REST 客户端与连接池（`TaosClient` 是其别名）。
+/// `TDengine` REST 客户端与连接池（`TaosClient` 是其别名）。
 #[derive(Clone)]
 pub struct TaosPool {
     inner: Arc<PoolInner>,
@@ -154,10 +151,10 @@ pub type TaosClient = TaosPool;
 
 #[cfg(test)]
 mod tests {
-    use super::response::{parse_ts_cell, truncate};
+    use super::response::{parse_ts_cell, truncate, validate_decimal_schema};
     use super::sql::{
         build_insert_sql_chunks_with_limits, encode_timestamp, escape_str, subtable_name,
-        MAX_SYMBOL_BYTES,
+        validate_ident, MAX_SYMBOL_BYTES,
     };
     use super::*;
     use crate::config::HARD_MAX_BATCH_ROWS;
@@ -170,24 +167,29 @@ mod tests {
         TaosPoint::new(tag, timestamp_ns, "1.0", "1.1")
     }
 
+    #[derive(Clone, Copy)]
+    enum BodyFraming {
+        ContentLength,
+        Chunked,
+    }
+
     /// 单次响应 mock（`Connection: close`）。
-    async fn serve_response(status: &'static str, body: &'static str, chunked: bool) -> u16 {
+    async fn serve_response(status: &'static str, body: &'static str, framing: BodyFraming) -> u16 {
         let listener = TcpListener::bind(("127.0.0.1", 0)).await.expect("bind");
         let port = listener.local_addr().expect("addr").port();
         tokio::spawn(async move {
             let (mut stream, _) = listener.accept().await.expect("accept");
             let mut request = [0u8; 4096];
             let _ = stream.read(&mut request).await.expect("read request");
-            let response = if chunked {
-                format!(
+            let response = match framing {
+                BodyFraming::Chunked => format!(
                     "HTTP/1.1 {status}\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n{:x}\r\n{body}\r\n0\r\n\r\n",
                     body.len()
-                )
-            } else {
-                format!(
+                ),
+                BodyFraming::ContentLength => format!(
                     "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
                     body.len()
-                )
+                ),
             };
             stream
                 .write_all(response.as_bytes())
@@ -276,9 +278,10 @@ mod tests {
             assert!(chunk.contains("VALUES"));
             assert!(chunk.contains("'1.0'"));
         }
-        assert!(build_insert_sql_chunks("ticks", &[], TsPrecision::Ms, 10)
-            .expect("空")
-            .is_empty());
+        assert_eq!(
+            build_insert_sql_chunks("ticks", &[], TsPrecision::Ms, 10).expect("空"),
+            Vec::<String>::new()
+        );
         let error = build_insert_sql_chunks("ticks", &points, TsPrecision::Ms, 0)
             .expect_err("max_rows=0 必须拒绝");
         assert!(
@@ -428,17 +431,20 @@ mod tests {
     #[tokio::test]
     async fn exec_and_query_parse_json_response() {
         let body = r#"{"code":0,"column_meta":[["value","INT",4]],"data":[[1],[2]],"rows":2}"#;
-        let port = serve_response("200 OK", body, false).await;
+        let port = serve_response("200 OK", body, BodyFraming::ContentLength).await;
         let pool = pool_with_port(port);
         let result = pool.exec("SELECT value").await.expect("exec");
         assert_eq!(result.code, 0);
         assert_eq!(result.columns, vec!["value".to_owned()]);
         assert_eq!(result.rows.len(), 2);
         assert_eq!(result.rows[1][0], "2");
-        assert_eq!(pool.metrics().sql_bytes, "SELECT value".len() as u64);
-        assert!(pool.metrics().response_bytes >= body.len() as u64);
+        assert_eq!(
+            pool.metrics().sql_bytes,
+            u64::try_from("SELECT value".len()).unwrap_or(u64::MAX)
+        );
+        assert!(pool.metrics().response_bytes >= u64::try_from(body.len()).unwrap_or(u64::MAX));
 
-        let port = serve_response("200 OK", body, true).await;
+        let port = serve_response("200 OK", body, BodyFraming::Chunked).await;
         let pool = pool_with_port(port);
         assert_eq!(
             pool.query("SELECT value").await.expect("query").rows.len(),
@@ -449,7 +455,7 @@ mod tests {
     #[tokio::test]
     async fn taos_error_code_is_propagated() {
         let body = r#"{"code":9731,"desc":"Table does not exist"}"#;
-        let port = serve_response("200 OK", body, false).await;
+        let port = serve_response("200 OK", body, BodyFraming::ContentLength).await;
         let pool = pool_with_port(port);
         let error = pool.exec("SELECT 1").await.expect_err("表不存在必须报错");
         assert!(error.is_not_found());
@@ -460,7 +466,7 @@ mod tests {
     #[tokio::test]
     async fn row_and_response_limits_are_enforced() {
         let body = r#"{"code":0,"column_meta":[["value","INT",4]],"data":[[1],[2]],"rows":2}"#;
-        let port = serve_response("200 OK", body, false).await;
+        let port = serve_response("200 OK", body, BodyFraming::ContentLength).await;
         let config = TaosConfig {
             port,
             database: String::new(),
@@ -478,7 +484,7 @@ mod tests {
             "{error:?}"
         );
 
-        let port = serve_response("200 OK", "中文响应体超过上限", false).await;
+        let port = serve_response("200 OK", "中文响应体超过上限", BodyFraming::ContentLength).await;
         let config = TaosConfig {
             port,
             database: String::new(),
@@ -491,7 +497,12 @@ mod tests {
             Err(TaosError::Unavailable(_))
         ));
 
-        let port = serve_response("503 Service Unavailable", "busy", false).await;
+        let port = serve_response(
+            "503 Service Unavailable",
+            "busy",
+            BodyFraming::ContentLength,
+        )
+        .await;
         let pool = pool_with_port(port);
         let error = pool.exec("SELECT 1").await.expect_err("503");
         assert!(error.is_retryable());
@@ -523,9 +534,8 @@ mod tests {
         let pool = TaosPool::new(config).expect("pool");
         let permit = pool.acquire().await.expect("首个许可");
         // `RequestGuard` 未实现 `Debug`，用 match 取错误分支。
-        let error = match pool.acquire().await {
-            Ok(_) => panic!("第二个许可必须超时"),
-            Err(error) => error,
+        let Err(error) = pool.acquire().await else {
+            panic!("第二个许可必须超时");
         };
         assert!(matches!(error, TaosError::Timeout(_)));
         drop(permit);
@@ -554,7 +564,7 @@ mod tests {
     async fn health_check_ready_when_server_version_ok() {
         let body =
             r#"{"code":0,"column_meta":[["v","VARCHAR",32]],"data":[["3.3.6.13"]],"rows":1}"#;
-        let port = serve_response("200 OK", body, false).await;
+        let port = serve_response("200 OK", body, BodyFraming::ContentLength).await;
         let pool = pool_with_port(port);
         let health = pool.health_check().await.expect("健康检查");
         assert!(health.ready, "{health:?}");
@@ -576,7 +586,7 @@ mod tests {
         let pool = TaosPool::new(config).expect("pool");
         let health = pool.health_check().await.expect("健康检查信封");
         assert!(!health.ready);
-        assert!(!health.detail.is_empty());
+        assert_ne!(health.detail, "");
         assert!(pool.metrics().health_not_ready >= 1);
     }
 
@@ -642,16 +652,17 @@ mod tests {
     #[tokio::test]
     async fn query_series_returns_empty_for_missing_table_and_propagates_other_errors() {
         let not_found = r#"{"code":9731,"desc":"Table does not exist"}"#;
-        let port = serve_response("200 OK", not_found, false).await;
+        let port = serve_response("200 OK", not_found, BodyFraming::ContentLength).await;
         let pool = pool_with_port(port);
-        assert!(pool
-            .query_series("missing_table", 0, 1)
-            .await
-            .expect("缺表应为空")
-            .is_empty());
+        assert_eq!(
+            pool.query_series("missing_table", 0, 1)
+                .await
+                .expect("缺表应为空"),
+            Vec::new()
+        );
 
         let internal = r#"{"code":-1,"desc":"internal driver failure"}"#;
-        let port = serve_response("200 OK", internal, false).await;
+        let port = serve_response("200 OK", internal, BodyFraming::ContentLength).await;
         let pool = pool_with_port(port);
         let error = pool
             .query_series("some_table", 0, 1)
@@ -744,7 +755,12 @@ mod tests {
     /// P2-9（C 案）：正文非空时错误消息仍维持占位符，正文只进 debug 日志（标准 §4）。
     #[tokio::test]
     async fn http_error_body_never_enters_message() {
-        let port = serve_response("401 Unauthorized", "password=leak-me", false).await;
+        let port = serve_response(
+            "401 Unauthorized",
+            "password=leak-me",
+            BodyFraming::ContentLength,
+        )
+        .await;
         let error = pool_with_port(port)
             .exec("SELECT 1")
             .await
@@ -757,7 +773,12 @@ mod tests {
     /// P2-9（C 案）：正文为空/全空白时同样维持占位符。
     #[tokio::test]
     async fn http_error_blank_body_keeps_placeholder() {
-        let port = serve_response("500 Internal Server Error", "   ", false).await;
+        let port = serve_response(
+            "500 Internal Server Error",
+            "   ",
+            BodyFraming::ContentLength,
+        )
+        .await;
         let error = pool_with_port(port)
             .exec("SELECT 1")
             .await
@@ -770,7 +791,8 @@ mod tests {
     #[tokio::test]
     async fn http_error_long_body_keeps_placeholder() {
         let body: &'static str = Box::leak("diagnostic-line ".repeat(50).into_boxed_str());
-        let port = serve_response("503 Service Unavailable", body, false).await;
+        let port =
+            serve_response("503 Service Unavailable", body, BodyFraming::ContentLength).await;
         let error = pool_with_port(port)
             .exec("SELECT 1")
             .await
@@ -847,7 +869,7 @@ mod tests {
         let port = serve_response(
             "200 OK",
             r#"{"code":0,"column_meta":[],"data":[],"rows":0}"#,
-            false,
+            BodyFraming::ContentLength,
         )
         .await;
         let pool = pool_with_port(port);

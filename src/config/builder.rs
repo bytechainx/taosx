@@ -77,6 +77,10 @@ impl TaosConfigBuilder {
 
     /// 设置是否启用 HTTPS / WSS。
     #[must_use]
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "保持公开构建器接口签名向后兼容"
+    )]
     pub fn tls(mut self, enabled: bool) -> Self {
         self.inner.tls = enabled;
         self
@@ -178,6 +182,10 @@ impl TaosConfigBuilder {
     }
 
     /// 校验并产出配置。
+    ///
+    /// # Errors
+    ///
+    /// 配置未通过 [`TaosConfig::validate`] 时返回 [`TaosError::Config`]。
     pub fn build(self) -> TaosResult<TaosConfig> {
         self.inner.validate()?;
         Ok(self.inner)

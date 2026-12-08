@@ -1,4 +1,4 @@
-//! TDengine 原生 WebSocket 传输（`/rest/ws`）：握手探测与完整结果短会话。
+//! `TDengine` 原生 WebSocket 传输（`/rest/ws`）：握手探测与完整结果短会话。
 //!
 //! 原 String 入口与类型化入口复用同一次 `conn` → `query` → `fetch` / `fetch_block`
 //! 读取链，直到 `completed:true`；二进制块直接解码，不经过 UTF-8 通道。
@@ -43,6 +43,10 @@ pub fn build_native_ws_url(config: &TaosConfig) -> String {
 /// 校验传输模式与配置一致性。
 ///
 /// 先做完整 [`TaosConfig::validate`]，再确认传输模式属于已知取值。
+///
+/// # Errors
+///
+/// 配置未通过 [`TaosConfig::validate`] 时返回 [`TaosError::Config`]。
 pub fn validate_mode(config: &TaosConfig) -> TaosResult<()> {
     config.validate()?;
     match config.transport {
@@ -55,6 +59,11 @@ pub fn validate_mode(config: &TaosConfig) -> TaosResult<()> {
 /// 成功时立即关闭连接并返回 `Ok(())`：本函数只验证可达性与握手，不维持长连接
 /// 会话。离线环境返回 [`TaosError::Unavailable`] 或 [`TaosError::Timeout`]。
 /// 结果计入进程级 `ws_probe_*` 计数（见 [`crate::ws_probe_totals`]）。
+///
+/// # Errors
+///
+/// 配置非法或非 `NativeWs` 模式返回 [`TaosError::Config`]；握手/关闭失败返回
+/// [`TaosError::Unavailable`]；超出 `config.timeout` 返回 [`TaosError::Timeout`]。
 pub async fn connect_native_ws(config: &TaosConfig) -> TaosResult<()> {
     validate_mode(config)?;
     if config.transport != TransportMode::NativeWs {
@@ -78,9 +87,7 @@ pub async fn connect_native_ws(config: &TaosConfig) -> TaosResult<()> {
         Ok(result) => result,
         Err(_) => Err(TaosError::Timeout(format!("native ws 连接超时: {url}"))),
     };
-    // `is_ok()` 在此是「统计成功个数」（喂给 ws_probe 指标），不是断言判定，
-    // 故保留布尔取值、不改为类型匹配。
-    crate::metrics::record_ws_probe(result.is_ok());
+    crate::metrics::record_ws_probe_result(&result);
     result
 }
 
@@ -104,11 +111,16 @@ fn ws_config_from(config: &TaosConfig) -> WebSocketConfig {
 /// 时间戳保持原整数并保留 query 的 `precision`，原始字节表示为字节值数组。
 /// 非查询语句不 fetch，保留更新元数据并返回空 `data`；未知元数据不丢弃。
 ///
-/// 复用类型化读取链的 req_id、句柄、释放、行数和块预算规则；整体 timeout 包括
+/// 复用类型化读取链的 `req_id`、句柄、释放、行数和块预算规则；整体 timeout 包括
 /// 同步 JSON 转换，成功计数仅在转换完成且未超时后记录一次。
 /// 最终编码字节（含元数据、转义和字节数组）不得超过 `max_response_bytes`。
 /// 非有限浮点数返回序列化错误；空 SQL、协议错误与超时保持具名拒绝。
 /// 服务端 message 与凭据不入错误消息。
+///
+/// # Errors
+///
+/// 配置非法返回 [`TaosError::Config`]；空 SQL 返回 [`TaosError::Invalid`]；连接/协议/限额错误返回
+/// [`TaosError::Unavailable`]；块解码或非有限浮点返回 [`TaosError::Serialization`]；超时返回 [`TaosError::Timeout`]。
 pub async fn exec_sql_ws(config: &TaosConfig, sql: &str) -> TaosResult<String> {
     config.validate()?;
     if sql.trim().is_empty() {
@@ -130,15 +142,12 @@ pub async fn exec_sql_ws(config: &TaosConfig, sql: &str) -> TaosResult<String> {
         let (metadata, result) = result?;
         rows::encode_result_json(&metadata, &result, config.max_response_bytes, deadline)
     };
-    match tokio::time::timeout(config.timeout, attempt).await {
-        Ok(result) => {
-            crate::metrics::record_ws_probe(result.is_ok());
-            result
-        }
-        Err(_) => {
-            crate::metrics::record_ws_probe(false);
-            Err(TaosError::Timeout(format!("ws sql 超时: {url}")))
-        }
+    if let Ok(result) = tokio::time::timeout(config.timeout, attempt).await {
+        crate::metrics::record_ws_probe_result(&result);
+        result
+    } else {
+        crate::metrics::record_ws_probe_err();
+        Err(TaosError::Timeout(format!("ws sql 超时: {url}")))
     }
 }
 
@@ -245,6 +254,11 @@ fn json_type_name(value: &serde_json::Value) -> &'static str {
 }
 
 /// 原生 TCP 端口可达性探测（Native SQL / FFI 前置；不发送协议握手帧）。
+///
+/// # Errors
+///
+/// 配置非法返回 [`TaosError::Config`]；`native_port == 0` 返回 [`TaosError::Invalid`]；
+/// 连接失败返回 [`TaosError::Unavailable`]；超时返回 [`TaosError::Timeout`]。
 pub async fn probe_native_tcp(config: &TaosConfig, native_port: u16) -> TaosResult<()> {
     config.validate()?;
     if native_port == 0 {
@@ -331,7 +345,7 @@ mod tests {
         // 以下每类畸形状态都必须 fail-closed 为 `Unavailable`（而非误判成功）。
         for (payload, why) in [
             ("not json", "非 JSON"),
-            (r#"[1,2]"#, "顶层非对象"),
+            ("[1,2]", "顶层非对象"),
             (r#"{"action":"conn","req_id":0}"#, "缺 code 字段"),
             (r#"{"code":"0"}"#, "code 为字符串"),
             (r#"{"code":0.5}"#, "code 为浮点"),

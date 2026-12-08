@@ -2,9 +2,14 @@
     clippy::unwrap_used,
     clippy::expect_used,
     clippy::panic,
-    clippy::unreachable
+    clippy::unreachable,
+    reason = "集成测试允许使用 unwrap/expect/panic/unreachable 快速失败"
 )]
-//! E2E（taosx）：在**真实** TDengine 上端到端执行**全部**公开接口。
+#![expect(
+    clippy::missing_assert_message,
+    reason = "E2E 分阶段测试辅助函数中的断言由阶段上下文提供语义"
+)]
+//! E2E（taosx）：在**真实** `TDengine` 上端到端执行**全部**公开接口。
 //!
 //! 与 `live_taos.rs`（双传输冒烟往返）不同，本文件的对齐对象是
 //! `cargo +nightly public-api --simplified` 导出的完整公开面：
@@ -23,7 +28,7 @@
 //! `/rest/ws`；故数据面端口取 `FOUNDATIONX_TAOSX_REST_PORT`（缺省 6041），而 6030
 //! 只用于 [`probe_native_tcp`] 的端口探活（与 `live_taos.rs` 的归一化口径一致）。
 //! 两套显式配置（`Rest` / `NativeWs`）各跑一遍
-//! connect → ping → health_check → DDL → write → query → drop → close。
+//! connect → ping → `health_check` → DDL → write → query → drop → close。
 //!
 //! ## 隔离与凭据
 //!
@@ -389,7 +394,7 @@ mod cover {
     }
 
     /// 登记一次真实执行。清单外的 `(类别, id)` 立即 panic，防止调用点与清单漂移。
-    pub fn hit(kind: &'static str, id: &'static str) {
+    pub(super) fn hit(kind: &'static str, id: &'static str) {
         assert!(
             super::E2E_MANIFEST
                 .iter()
@@ -399,7 +404,7 @@ mod cover {
         log().lock().expect("覆盖登记表锁中毒").insert((kind, id));
     }
 
-    pub fn executed() -> BTreeSet<(&'static str, &'static str)> {
+    pub(super) fn executed() -> BTreeSet<(&'static str, &'static str)> {
         log().lock().expect("覆盖登记表锁中毒").clone()
     }
 }
@@ -423,6 +428,7 @@ fn assert_manifest_wellformed() {
 }
 
 /// 收尾断言：声明集合与执行集合必须**双向相等**。
+#[expect(clippy::print_stderr, reason = "E2E 覆盖汇总输出到标准错误")]
 fn assert_coverage_complete() {
     let declared: BTreeSet<(&str, &str)> = E2E_MANIFEST.iter().copied().collect();
     let executed = cover::executed();
@@ -514,9 +520,11 @@ impl ResourceRegistry {
 /// 用途是**证明**异常安全清理真的成立：注入一次失败 → 用例必红 → 共享库中不得残留
 /// `taosx_e2e_*` 对象。默认不设置该变量，故正常路径永不受影响。
 fn maybe_inject_fault(stage: &str) {
-    if std::env::var("TAOSX_E2E_FAULT").ok().as_deref() == Some(stage) {
-        panic!("注入的故障（TAOSX_E2E_FAULT={stage}）：用于验证中途 panic 也会清理建出的对象");
-    }
+    assert_ne!(
+        std::env::var("TAOSX_E2E_FAULT").ok().as_deref(),
+        Some(stage),
+        "注入的故障（TAOSX_E2E_FAULT={stage}）：用于验证中途 panic 也会清理建出的对象"
+    );
 }
 
 /// 阶段 1：30 个公开常量逐条取值断言。
@@ -610,6 +618,10 @@ fn phase_constants() {
 }
 
 /// 阶段 2：不依赖真实服务的值类型（错误分类、精度/传输枚举、重试策略、报告结构、DTO）。
+#[expect(
+    clippy::too_many_lines,
+    reason = "E2E 阶段 2 集中覆盖全部公开值类型与枚举变体，拆分会割裂清单对照"
+)]
 fn phase_value_types() {
     // —— TaosError：10 个变体逐个构造，并逐条核对分类与错误码语义 ——
     hit("type", "TaosError");
@@ -691,7 +703,7 @@ fn phase_value_types() {
                 "{id} with_message 必须替换消息"
             );
         }
-        assert!(!replaced.to_string().is_empty());
+        assert_ne!(replaced.to_string(), "");
     }
 
     hit("fn", "TaosError::backend");
@@ -888,7 +900,7 @@ fn phase_value_types() {
     hit("field", "RetryPolicy::max_backoff");
     assert_eq!(max_backoff, Duration::from_millis(400));
     hit("field", "RetryPolicy::jitter_ratio");
-    assert_eq!(jitter_ratio, 0.0);
+    assert_eq!(jitter_ratio.to_bits(), 0.0_f64.to_bits());
     hit("field", "RetryPolicy::deadline");
     assert!(deadline.is_none());
 
@@ -1165,11 +1177,9 @@ fn phase_value_types() {
     assert!(text.contains("taosx_bytes_total{op=\"response\"} 20"));
 
     // —— TaosResult 别名（成功 + 失败各一次） ——
-    fn as_result(value: u8) -> TaosResult<u8> {
-        Ok(value)
-    }
     hit("type", "TaosResult");
-    assert_eq!(as_result(7).expect("Ok 分支"), 7);
+    let succeeded: TaosResult<u8> = Ok(7);
+    assert!(matches!(succeeded, Ok(7)));
     let failed: TaosResult<u8> = Err(TaosError::Config("e2e".into()));
     assert!(failed.is_err());
 
@@ -1189,9 +1199,10 @@ fn phase_value_types() {
         chunks[0]
     );
     assert!(chunks[0].contains(r"TAGS ('BTC/USDT')"));
-    assert!(build_insert_sql_chunks("ticks", &[], TsPrecision::Ns, 1)
-        .expect("空输入")
-        .is_empty());
+    assert_eq!(
+        build_insert_sql_chunks("ticks", &[], TsPrecision::Ns, 1).expect("空输入"),
+        Vec::<String>::new()
+    );
     // 未对齐到目标精度的时间戳必须 fail-closed，不静默截断。
     let unaligned = vec![TaosPoint::new("BTC", 1_500, "1.0", "1.1")];
     assert!(build_insert_sql_chunks("ticks", &unaligned, TsPrecision::Ms, 1).is_err());
@@ -1302,15 +1313,15 @@ fn phase_config_plane() -> E2EConfigs {
         write_max_attempts,
     } = env_config.clone();
     hit("field", "TaosConfig::host");
-    assert!(!host.is_empty());
+    assert_ne!(host, "");
     hit("field", "TaosConfig::port");
     assert_ne!(port, 0);
     hit("field", "TaosConfig::database");
-    assert!(!database.is_empty());
+    assert_ne!(database, "");
     hit("field", "TaosConfig::user");
-    assert!(!user.is_empty());
+    assert_ne!(user, "");
     hit("field", "TaosConfig::password");
-    assert!(!password.is_empty());
+    assert_ne!(password, "");
     hit("field", "TaosConfig::tls");
     assert!(tls_ca_file.is_none() || tls, "配置 CA 时必须启用 TLS");
     hit("field", "TaosConfig::tls_ca_file");
@@ -1405,7 +1416,7 @@ fn phase_config_plane() -> E2EConfigs {
     assert_eq!(from_toml.port, 6041);
     assert_eq!(from_toml.timeout, Duration::from_millis(2500));
     assert_eq!(from_toml.precision, Some(TsPrecision::Ns));
-    assert!(from_toml.password.is_empty());
+    assert_eq!(from_toml.password, "");
     // 拒绝路径必须**带上 schema_version**，否则会因「缺 schema_version」而假通过。
     assert!(
         TaosConfig::from_toml("schema_version = 1\npassword = \"hunter2\"\n").is_err(),
@@ -1828,9 +1839,9 @@ async fn data_plane(
         Some("9")
     );
     hit("field", "TaosExecResult::columns");
-    assert!(!columns.is_empty());
+    assert_ne!(columns, Vec::<String>::new());
     hit("field", "TaosExecResult::affected_rows");
-    assert!(affected_rows.is_none() || affected_rows.is_some_and(|value| value >= 0));
+    assert!(affected_rows.is_none_or(|value| value >= 0));
 
     hit("fn", "TaosPool::query");
     let queried = pool
@@ -1931,11 +1942,12 @@ async fn data_plane(
         .await
         .expect("收尾清理必须成功且无残留");
     // 清理后同一区间必须查不到任何行（缺表 → 空集，而非报错）。
-    assert!(pool
-        .query_series(stable, base_ts - 1, upper)
-        .await
-        .expect("清理后查询必须为空集")
-        .is_empty());
+    assert_eq!(
+        pool.query_series(stable, base_ts - 1, upper)
+            .await
+            .expect("清理后查询必须为空集"),
+        Vec::new()
+    );
     9
 }
 
@@ -1981,7 +1993,7 @@ async fn phase_rest_transport(configs: &E2EConfigs, registry: &ResourceRegistry)
     hit("field", "TaosHealth::metrics");
     assert!(metrics.total_events() >= 1);
     hit("field", "TaosHealth::detail");
-    assert!(!detail.is_empty());
+    assert_ne!(detail, "");
     hit("fn", "TaosHealth::is_ready");
     assert!(health.is_ready());
 
@@ -2073,11 +2085,12 @@ async fn phase_rest_transport(configs: &E2EConfigs, registry: &ResourceRegistry)
 
     // 缺表查询 → 空集（`is_not_found` 类型化判定，不做文案匹配）。
     hit("fn", "TaosPool::query_series");
-    assert!(pool
-        .query_series(&unique_name("taosx_e2e_absent"), 0, 1)
-        .await
-        .expect("缺表必须为空集")
-        .is_empty());
+    assert_eq!(
+        pool.query_series(&unique_name("taosx_e2e_absent"), 0, 1)
+            .await
+            .expect("缺表必须为空集"),
+        Vec::new()
+    );
 
     hit("fn", "TaosPool::stats");
     let TaosPoolStats { in_flight, closed } = pool.stats();

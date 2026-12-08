@@ -2,7 +2,8 @@
     clippy::unwrap_used,
     clippy::expect_used,
     clippy::panic,
-    clippy::unreachable
+    clippy::unreachable,
+    reason = "集成测试允许使用 unwrap/expect/panic/unreachable 快速失败"
 )]
 //! `exec_sql_ws_rows` 离线 mock 端到端测试（特性 009 T2 / T4 / T5）。
 //!
@@ -24,7 +25,7 @@ use taosx::{exec_sql_ws_rows, TaosConfig, TaosError, TransportMode, TsPrecision,
 
 const NOTE: &str = "离线 mock 合成帧，仅验证 fetch / fetch_block / free_result 状态机";
 
-/// 真实 fetch_block 二进制帧（头内 id = 1）。
+/// 真实 `fetch_block` 二进制帧（头内 id = 1）。
 fn real_block_frame() -> Vec<u8> {
     std::fs::read(concat!(
         env!("CARGO_MANIFEST_DIR"),
@@ -83,12 +84,12 @@ fn ws_config(port: u16) -> TaosConfig {
     }
 }
 
-fn text(value: Value) -> Vec<Message> {
+fn text(value: &Value) -> Vec<Message> {
     vec![Message::Text(value.to_string().into())]
 }
 
 fn conn_ok(req_id: u64) -> Vec<Message> {
-    text(json!({
+    text(&json!({
         "_synthetic": true, "_note": NOTE,
         "code": 0, "message": "", "action": "conn", "req_id": req_id, "timing": 1
     }))
@@ -96,7 +97,7 @@ fn conn_ok(req_id: u64) -> Vec<Message> {
 
 /// 与真实夹具一致的 query 元数据（`select server_version(),now(),1,1.5,'a'`）。
 fn query_ok(req_id: u64) -> Vec<Message> {
-    text(json!({
+    text(&json!({
         "_synthetic": true, "_note": NOTE,
         "code": 0, "message": "", "action": "query", "req_id": req_id, "timing": 1,
         "id": 1, "is_update": false, "affected_rows": 0, "fields_count": 5,
@@ -108,7 +109,7 @@ fn query_ok(req_id: u64) -> Vec<Message> {
 }
 
 fn fetch_rows(req_id: u64, rows: u64) -> Vec<Message> {
-    text(json!({
+    text(&json!({
         "_synthetic": true, "_note": NOTE,
         "code": 0, "message": "", "action": "fetch", "req_id": req_id, "timing": 1,
         "id": 1, "completed": false, "lengths": [9, 8, 8, 8, 3], "rows": rows
@@ -116,7 +117,7 @@ fn fetch_rows(req_id: u64, rows: u64) -> Vec<Message> {
 }
 
 fn fetch_completed(req_id: u64) -> Vec<Message> {
-    text(json!({
+    text(&json!({
         "_synthetic": true, "_note": NOTE,
         "code": 0, "message": "", "action": "fetch", "req_id": req_id, "timing": 1,
         "id": 1, "completed": true
@@ -124,7 +125,7 @@ fn fetch_completed(req_id: u64) -> Vec<Message> {
 }
 
 fn error_frame(action: &str, req_id: u64, code: u64) -> Vec<Message> {
-    text(json!({
+    text(&json!({
         "_synthetic": true, "_note": NOTE,
         "code": code, "message": "synthetic-server-message", "action": action,
         "req_id": req_id, "timing": 1
@@ -158,8 +159,8 @@ async fn recorded(handle: JoinHandle<Vec<Value>>) -> Vec<Value> {
         .expect("mock 任务")
 }
 
-/// conn → query → fetch → fetch_block（真实块）→ fetch(completed)：读出完整行，
-/// 且 completed 后不发 free_result。
+/// conn → query → fetch → `fetch_block`（真实块）→ fetch(completed)：读出完整行，
+/// 且 completed 后不发 `free_result`。
 #[tokio::test]
 async fn rows_read_until_completed_without_free_result() {
     let (port, handle) = start_rows_mock(Box::new(happy_path)).await;
@@ -206,7 +207,7 @@ async fn rows_read_until_completed_without_free_result() {
     }
 }
 
-/// fetch_block 回 Text JSON 错误帧：按错误处理（不当二进制块解析），服务端消息不外泄。
+/// `fetch_block` 回 Text JSON 错误帧：按错误处理（不当二进制块解析），服务端消息不外泄。
 #[tokio::test]
 async fn fetch_block_text_error_frame_is_error() {
     let (port, handle) =
@@ -234,7 +235,7 @@ async fn fetch_block_text_error_frame_is_error() {
     );
 }
 
-/// 本地中途放弃（超 max_query_rows）：发 free_result 且不等待响应（mock 永不回帧）。
+/// 本地中途放弃（超 `max_query_rows`）：发 `free_result` 且不等待响应（mock 永不回帧）。
 #[tokio::test]
 async fn abandon_sends_free_result_without_waiting() {
     let (port, handle) =
@@ -268,7 +269,7 @@ async fn abandon_sends_free_result_without_waiting() {
     assert_eq!(requests[3]["args"]["id"], json!(1));
 }
 
-/// fetch 出错：服务端已释放结果集，不得再发 free_result。
+/// fetch 出错：服务端已释放结果集，不得再发 `free_result`。
 #[tokio::test]
 async fn fetch_error_means_released_without_free_result() {
     let (port, handle) =
@@ -288,7 +289,7 @@ async fn fetch_error_means_released_without_free_result() {
     assert_eq!(actions(&requests), vec!["conn", "query", "fetch"]);
 }
 
-/// 二进制帧头内 id 与在途 fetch_block 的结果集句柄不符：路由失败，fail-closed。
+/// 二进制帧头内 id 与在途 `fetch_block` 的结果集句柄不符：路由失败，fail-closed。
 #[tokio::test]
 async fn binary_frame_with_unknown_id_is_rejected() {
     let (port, handle) =
@@ -315,7 +316,7 @@ async fn binary_frame_with_unknown_id_is_rejected() {
     );
 }
 
-/// fetch 响应的 req_id 回显与请求不配对：fail-closed。
+/// fetch 响应的 `req_id` 回显与请求不配对：fail-closed。
 #[tokio::test]
 async fn fetch_reply_with_mismatched_req_id_is_rejected() {
     let (port, handle) =
@@ -334,7 +335,7 @@ async fn fetch_reply_with_mismatched_req_id_is_rejected() {
     let _ = recorded(handle).await;
 }
 
-/// 真实块的 version 被改写（派生畸形样本，合成）：解码层明确报错并 free_result。
+/// 真实块的 version 被改写（派生畸形样本，合成）：解码层明确报错并 `free_result`。
 #[tokio::test]
 async fn malformed_block_is_serialization_error() {
     let (port, handle) =
@@ -360,13 +361,13 @@ async fn malformed_block_is_serialization_error() {
     );
 }
 
-/// 非查询语句（is_update）：不发 fetch，返回零行。
+/// 非查询语句（`is_update`）：不发 fetch，返回零行。
 #[tokio::test]
 async fn update_statement_returns_empty_without_fetch() {
     let (port, handle) = start_rows_mock(Box::new(|action: &str, req_id: u64, _nth: usize| {
         match action {
             "conn" => conn_ok(req_id),
-            "query" => text(json!({
+            "query" => text(&json!({
                 "_synthetic": true, "_note": NOTE,
                 "code": 0, "message": "", "action": "query", "req_id": req_id, "timing": 1,
                 "id": 0, "is_update": true, "affected_rows": 1, "fields_count": 0,
@@ -379,8 +380,8 @@ async fn update_statement_returns_empty_without_fetch() {
     let result = exec_sql_ws_rows(&ws_config(port), "insert into t values(now, 1)")
         .await
         .expect("写入语句成功");
-    assert!(result.rows.is_empty());
-    assert!(result.fields_types.is_empty());
+    assert_eq!(result.rows, Vec::<Vec<WsValue>>::new());
+    assert_eq!(result.fields_types, Vec::<u8>::new());
     let requests = recorded(handle).await;
     assert_eq!(actions(&requests), vec!["conn", "query"]);
 }

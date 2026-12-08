@@ -1,4 +1,8 @@
-#![allow(clippy::expect_used, clippy::panic)]
+#![allow(
+    clippy::expect_used,
+    clippy::panic,
+    reason = "集成测试允许使用 expect/panic 快速失败"
+)]
 //! 原入口完整结果读取的离线合成反例，不代表 T1 服务端实测。
 //!
 //! raw block 的 version=1、flag=0x80000000 采用已独核取值；块内容仍为离线合成样本，不代表 T1 服务端实测。
@@ -16,14 +20,15 @@ use tokio_tungstenite::{accept_async, tungstenite::Message};
 fn synthetic_int_block(values: &[i32], result_id: u64) -> Vec<u8> {
     let mut raw = Vec::new();
     raw.extend_from_slice(&1_u32.to_le_bytes());
-    raw.extend_from_slice(&(38_u32 + values.len() as u32 * 4).to_le_bytes());
-    raw.extend_from_slice(&(values.len() as u32).to_le_bytes());
+    let count = u32::try_from(values.len()).expect("样本行数超 u32");
+    raw.extend_from_slice(&(38_u32 + count * 4).to_le_bytes());
+    raw.extend_from_slice(&count.to_le_bytes());
     raw.extend_from_slice(&1_u32.to_le_bytes());
     raw.extend_from_slice(&0x8000_0000_u32.to_le_bytes());
     raw.extend_from_slice(&0_u64.to_le_bytes());
     raw.push(4);
     raw.extend_from_slice(&4_u32.to_le_bytes());
-    raw.extend_from_slice(&(values.len() as u32 * 4).to_le_bytes());
+    raw.extend_from_slice(&(count * 4).to_le_bytes());
     raw.push(0);
     for value in values {
         raw.extend_from_slice(&value.to_le_bytes());
@@ -151,13 +156,12 @@ async fn original_exec_sql_ws_returns_all_rows_across_two_blocks() {
     )
     .await;
     let joined = timeout(Duration::from_secs(5), &mut mock).await;
-    let (requests, mock_outcome) = match joined {
-        Ok(joined) => joined.expect("mock 必须正常回传轨迹，不得后台 panic"),
-        Err(_) => {
-            mock.abort();
-            let _ = mock.await;
-            panic!("mock 超时；句柄已收回，此失败不是全部行目标红");
-        }
+    let (requests, mock_outcome) = if let Ok(joined) = joined {
+        joined.expect("mock 必须正常回传轨迹，不得后台 panic")
+    } else {
+        mock.abort();
+        let _ = mock.await;
+        panic!("mock 超时；句柄已收回，此失败不是全部行目标红");
     };
     mock_outcome
         .expect("mock 超时不是全部行目标红")

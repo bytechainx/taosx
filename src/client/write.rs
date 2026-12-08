@@ -19,6 +19,10 @@ impl TaosPool {
     /// 显式批量写入：按配置 `batch_max_rows` 分块 INSERT。
     ///
     /// 空 `points` → `Ok(())`。任一片失败 → `Err`（可能已有部分行提交）。
+    ///
+    /// # Errors
+    ///
+    /// 校验失败、建表失败或任一分片写入失败时返回 [`TaosError`]。
     pub async fn write_batch(&self, table: &str, points: &[TaosPoint]) -> TaosResult<()> {
         self.write_batch_report(table, points).await.map(|_| ())
     }
@@ -27,6 +31,10 @@ impl TaosPool {
     ///
     /// 中途失败时错误由 [`BatchWritePartialError`] 映射为 [`TaosError`]，
     /// 文案含 `accepted` / `failed`。
+    ///
+    /// # Errors
+    ///
+    /// 校验失败、建表失败或任一分片写入失败时返回 [`TaosError`]。
     pub async fn write_batch_report(
         &self,
         table: &str,
@@ -40,6 +48,10 @@ impl TaosPool {
     /// 幂等友好写：按配置 `write_max_attempts` 对可重试错误整批重试。
     ///
     /// 调用方须保证 `points` 时间戳/标签唯一，避免重复副作用。
+    ///
+    /// # Errors
+    ///
+    /// 不可重试错误立即返回；可重试错误在达到 `write_max_attempts` 或重试 deadline 后返回 [`TaosError`]。
     pub async fn write_batch_idempotent(
         &self,
         table: &str,
@@ -55,6 +67,10 @@ impl TaosPool {
     }
 
     /// 带自定义 chunk 行数的批量写入。
+    ///
+    /// # Errors
+    ///
+    /// `max_rows` 越界、校验失败或任一分片写入失败时返回 [`TaosError`]。
     pub async fn write_batch_chunked(
         &self,
         table: &str,
@@ -69,6 +85,10 @@ impl TaosPool {
     /// 带自定义 chunk 行数的批量写入，返回结构化报告。
     ///
     /// 空 `points` → `accepted=0` 的完整报告。不自动重试已提交 chunk。
+    ///
+    /// # Errors
+    ///
+    /// 校验失败、建表失败或任一分片写入失败时返回 [`TaosError`]。
     pub async fn write_batch_chunked_report(
         &self,
         table: &str,
@@ -82,6 +102,10 @@ impl TaosPool {
 
     /// 与 [`TaosPool::write_batch_chunked_report`] 相同，但部分成功时返回结构化
     /// [`BatchWritePartialError`]（含准确 `accepted` / `failed` / `chunks_*`）。
+    ///
+    /// # Errors
+    ///
+    /// 校验、建表或任一分片执行失败时返回 [`BatchWritePartialError`]，附带已提交统计。
     pub async fn write_batch_chunked_outcome(
         &self,
         table: &str,
@@ -173,6 +197,10 @@ impl TaosPool {
     }
 
     /// 写入一组技术点；委托显式批量 API。
+    ///
+    /// # Errors
+    ///
+    /// 错误语义与 [`TaosPool::write_batch`] 一致。
     pub async fn write_series(&self, table: &str, points: &[TaosPoint]) -> TaosResult<()> {
         self.write_batch(table, points).await
     }
@@ -181,6 +209,11 @@ impl TaosPool {
     ///
     /// 表不存在时返回空集（依赖 [`TaosError::is_not_found`] 的类型化判定，
     /// 而非对错误文案做字符串匹配）。
+    ///
+    /// # Errors
+    ///
+    /// 表名非法或 `start_ns > end_ns` 返回 [`TaosError::Invalid`]；结果超 `max_query_rows` 返回
+    /// [`TaosError::Unavailable`]；其余查询或解析失败透传对应 [`TaosError`]。
     pub async fn query_series(
         &self,
         table: &str,
@@ -280,6 +313,11 @@ impl TaosPool {
     /// 语义与 [`TaosPool::query_series`] 对齐：stable 不存在或区间为空返回空 `Vec`；
     /// 结果行数仍受 `max_query_rows` 约束。返回分组按子表名字典序稳定排序，
     /// 组内行按 `ts` 升序（与全局 `ORDER BY ts` 一致）。
+    ///
+    /// # Errors
+    ///
+    /// 超级表名非法或 `start_ns > end_ns` 返回 [`TaosError::Invalid`]；结果超 `max_query_rows` 返回
+    /// [`TaosError::Unavailable`]；其余执行或解析错误透传对应 [`TaosError`]。
     pub async fn query_stable_series(
         &self,
         stable: &str,

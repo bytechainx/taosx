@@ -2,7 +2,8 @@
     clippy::unwrap_used,
     clippy::expect_used,
     clippy::panic,
-    clippy::unreachable
+    clippy::unreachable,
+    reason = "集成测试允许使用 unwrap/expect/panic/unreachable 快速失败"
 )]
 //! 配置校验（硬上限 / 非法精度 / 非法标识符）+ 环境变量 + 密码脱敏。
 
@@ -274,7 +275,7 @@ fn password_is_redacted_in_debug_and_never_parsed_from_toml() {
 
     let placeholder =
         TaosConfig::from_toml("schema_version = 1\npassword = \"\"\n").expect("空占位必须允许");
-    assert!(placeholder.password.is_empty());
+    assert_eq!(placeholder.password, "");
 }
 
 #[test]
@@ -303,7 +304,7 @@ write_max_attempts = 3
     )
     .expect("TOML 解析必须成功");
     assert_eq!(config.database, "macro_data");
-    assert_eq!(config.timeout, Duration::from_millis(15000));
+    assert_eq!(config.timeout, Duration::from_secs(15));
     assert_eq!(config.acquire_timeout, Duration::from_millis(2500));
     assert_eq!(config.close_timeout, Duration::from_millis(1000));
     assert_eq!(config.precision, Some(TsPrecision::Ns));
@@ -316,7 +317,7 @@ write_max_attempts = 3
     assert_eq!(config.hosts.len(), 2);
     assert_eq!(config.write_max_attempts, 3);
     assert_eq!(config.endpoint_hosts().len(), 3);
-    assert!(config.password.is_empty());
+    assert_eq!(config.password, "");
 
     let error = TaosConfig::from_toml("schema_version = 1\nsink_id = \"x\"\n")
         .expect_err("未知字段必须拒绝");

@@ -42,12 +42,20 @@ impl TaosConfig {
     }
 
     /// 结构化解析 REST SQL 端点（校验 scheme/host/port 合法）。
+    ///
+    /// # Errors
+    ///
+    /// 拼接后的 REST URL 非法时返回 [`TaosError::Config`]。
     pub fn rest_sql_endpoint(&self) -> TaosResult<url::Url> {
         url::Url::parse(&self.rest_sql_url())
             .map_err(|error| TaosError::Config(format!("REST 端点非法（{error}）")))
     }
 
     /// 结构化解析原生 WebSocket 端点。
+    ///
+    /// # Errors
+    ///
+    /// 拼接后的 WebSocket URL 非法时返回 [`TaosError::Config`]。
     pub fn native_ws_endpoint(&self) -> TaosResult<url::Url> {
         url::Url::parse(&self.native_ws_url())
             .map_err(|error| TaosError::Config(format!("Native WS 端点非法（{error}）")))

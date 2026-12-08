@@ -25,10 +25,14 @@ pub(super) const MAX_SYMBOL_BYTES: usize = 48;
 /// - `table` 必须是合法标识符（字母/下划线开头、≤94 字节），否则返回
 ///   [`TaosError::Invalid`]；
 /// - 子表名由 `table` + tag 值的十六进制编码构成，tag 值不直接进入标识符；
-/// - 字符串字面量按 TDengine 规则转义（`\` → `\\`、`'` → `\'`、NUL → `\0`）；
+/// - 字符串字面量按 `TDengine` 规则转义（`\` → `\\`、`'` → `\'`、NUL → `\0`）；
 /// - 时间戳按 `precision` 换算，**未对齐目标精度时 fail-closed**，不静默截断。
 ///
 /// `max_rows` 必须在 `1..=HARD_MAX_BATCH_ROWS` 且单行不得超过 [`HARD_MAX_BATCH_BYTES`]。
+///
+/// # Errors
+///
+/// 超级表名非法、`max_rows` 越界、tag 超长、时间戳未对齐目标精度或单行超字节上限时返回 [`TaosError::Invalid`]。
 pub fn build_insert_sql_chunks(
     table: &str,
     points: &[TaosPoint],
@@ -175,7 +179,7 @@ pub(super) fn validate_ident(name: &str) -> TaosResult<()> {
 
 /// SQL 字符串字面量转义（`\` → `\\`，`'` → `\'`，NUL → `\0`）。
 ///
-/// NUL 转义属**防御性加固**：TDengine C 层解析器对字面量中 NUL 字节的
+/// NUL 转义属**防御性加固**：`TDengine` C 层解析器对字面量中 NUL 字节的
 /// strlen 截断行为未经证实（见对抗审查报告 §4.1 裁决），此处主动消除
 /// NUL 进入 SQL 文本的可能，避免截断导致的语义漂移。
 ///
@@ -204,6 +208,10 @@ pub(super) fn encode_timestamp(timestamp_ns: i64, precision: TsPrecision) -> Tao
 ///
 /// 仅用于通用运行时监控指标，与行情 [`crate::TaosPool::ensure_stable`] 路径隔离，
 /// 不涉及 `macro_data` 行情或观测数据。
+///
+/// # Errors
+///
+/// `supertable` 非合法超级表标识符时返回 [`TaosError::Invalid`]。
 pub fn create_runtime_metrics_stable_sql(supertable: &str) -> TaosResult<String> {
     validate_stable_ident(supertable)?;
     Ok(format!(
@@ -216,6 +224,10 @@ pub fn create_runtime_metrics_stable_sql(supertable: &str) -> TaosResult<String>
 /// 构造单条通用运行时运维指标写入 SQL（纯函数，含严格标识符校验、有限值检查与 SQL 转义）。
 ///
 /// 仅用于通用运行时监控指标，不改变 [`TaosPoint`] 或 [`crate::WriteBatcher`] 行情写入路径。
+///
+/// # Errors
+///
+/// 超级表/子表标识符非法、`metric_name` 为空或 `value` 非有限浮点数时返回 [`TaosError::Invalid`]。
 pub fn format_metric_insert_sql(point: &TaosMetricPoint) -> TaosResult<String> {
     validate_stable_ident(&point.supertable)?;
     validate_ident(&point.subtable)?;
@@ -258,7 +270,7 @@ fn escape_metric_literal(value: &str) -> String {
             '\t' => escaped.push_str("\\t"),
             c if c.is_control() => {
                 // 其余 ASCII/Unicode 控制字符统一转为十六进制转义序列，避免原始控制符进入 SQL。
-                let _ = write!(&mut escaped, "\\x{:02x}", c as u32);
+                let _ = write!(&mut escaped, "\\x{:02x}", u32::from(c));
             }
             c => escaped.push(c),
         }

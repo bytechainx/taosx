@@ -1,4 +1,8 @@
-#![allow(clippy::expect_used, clippy::panic)]
+#![allow(
+    clippy::expect_used,
+    clippy::panic,
+    reason = "集成测试允许使用 expect/panic 快速失败"
+)]
 //! 原始 Text 元数据的未知大整数与大指数保真；两个入口均实际读完合成 INT 块。
 
 use std::time::Duration;
@@ -104,14 +108,14 @@ async fn unknown_metadata_numbers_preserve_literals_and_typed_rows() {
         })
         .await
         .expect("调用超时不是精度目标失败");
-        let (requests, query_text) = match timeout(Duration::from_secs(5), &mut mock).await {
-            Ok(joined) => joined.expect("mock 不得后台 panic"),
-            Err(_) => {
+        let (requests, query_text) =
+            if let Ok(joined) = timeout(Duration::from_secs(5), &mut mock).await {
+                joined.expect("mock 不得后台 panic")
+            } else {
                 mock.abort();
                 let _ = mock.await;
                 panic!("mock 超时且已收回");
-            }
-        };
+            };
         assert_eq!(
             requests
                 .iter()

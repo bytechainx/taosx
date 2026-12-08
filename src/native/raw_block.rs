@@ -1,4 +1,4 @@
-//! TDengine 3.x raw block（V3）解码：`fetch_block` 二进制帧 `[16..)` 载荷 → 行值。
+//! `TDengine` 3.x raw block（V3）解码：`fetch_block` 二进制帧 `[16..)` 载荷 → 行值。
 //!
 //! 布局依据 03a §4（taosadapter `driver/common/parser/block.go` 与 taos-connector-rust
 //! `raw/mod.rs` 双证），`version` / `flag` 取值依据特性 009 `research.md` §4 实测。
@@ -103,7 +103,7 @@ pub fn decode_decimal128_le(bytes: &[u8], scale: u8) -> TaosResult<RawDecimal> {
 pub struct WsQueryResult {
     /// 列名（query 响应 `fields_names`）。
     pub fields_names: Vec<String>,
-    /// 列类型码（query 响应 `fields_types`，TSDB_DATA_TYPE_* 编码，见 03a §5）。
+    /// 列类型码（query 响应 `fields_types`，`TSDB_DATA_TYPE_*` 编码，见 03a §5）。
     pub fields_types: Vec<u8>,
     /// 结果集时间戳精度（query 响应 `precision`）。
     pub precision: TsPrecision,
@@ -271,40 +271,37 @@ pub(super) fn decode_raw_block(
         let col_length = read_u32(col_len_bytes, col * 4)?;
         col_lengths.push(col_length);
         let col_length = to_usize(col_length)?;
-        match fixed_width(kind)? {
-            Some(width) => {
-                if col_bytes != width {
-                    return Err(malformed(&format!(
-                        "第 {col} 列宽度 {col_bytes} 与类型不符"
-                    )));
-                }
-                if nrows.checked_mul(width) != Some(col_length) {
-                    return Err(malformed(&format!("第 {col} 列长与 nrows×宽度不符")));
-                }
-                let bitmap = take(block, &mut cursor, nrows.div_ceil(8))?;
-                let data = take(block, &mut cursor, col_length)?;
-                views.push(ColumnView::Fixed {
-                    kind,
-                    width,
-                    bitmap,
-                    data,
-                });
+        if let Some(width) = fixed_width(kind)? {
+            if col_bytes != width {
+                return Err(malformed(&format!(
+                    "第 {col} 列宽度 {col_bytes} 与类型不符"
+                )));
             }
-            None => {
-                let offsets = take(
-                    block,
-                    &mut cursor,
-                    nrows
-                        .checked_mul(4)
-                        .ok_or_else(|| malformed("offsets 长度溢出"))?,
-                )?;
-                let data = take(block, &mut cursor, col_length)?;
-                views.push(ColumnView::Variable {
-                    kind,
-                    offsets,
-                    data,
-                });
+            if nrows.checked_mul(width) != Some(col_length) {
+                return Err(malformed(&format!("第 {col} 列长与 nrows×宽度不符")));
             }
+            let bitmap = take(block, &mut cursor, nrows.div_ceil(8))?;
+            let data = take(block, &mut cursor, col_length)?;
+            views.push(ColumnView::Fixed {
+                kind,
+                width,
+                bitmap,
+                data,
+            });
+        } else {
+            let offsets = take(
+                block,
+                &mut cursor,
+                nrows
+                    .checked_mul(4)
+                    .ok_or_else(|| malformed("offsets 长度溢出"))?,
+            )?;
+            let data = take(block, &mut cursor, col_length)?;
+            views.push(ColumnView::Variable {
+                kind,
+                offsets,
+                data,
+            });
         }
     }
     // 此处 `cursor <= block.len()` 已由 `take` 保证；剩余尾部字节按上文说明忽略。
@@ -468,7 +465,11 @@ mod tests {
                 } => {
                     info.push(*kind);
                     info.extend_from_slice(&width.to_le_bytes());
-                    lens.extend_from_slice(&(data.len() as u32).to_le_bytes());
+                    lens.extend_from_slice(
+                        &u32::try_from(data.len())
+                            .expect("列数据长度超 u32")
+                            .to_le_bytes(),
+                    );
                     body.extend_from_slice(bitmap);
                     body.extend_from_slice(data);
                 }
@@ -479,7 +480,11 @@ mod tests {
                 } => {
                     info.push(*kind);
                     info.extend_from_slice(&64u32.to_le_bytes());
-                    lens.extend_from_slice(&(data.len() as u32).to_le_bytes());
+                    lens.extend_from_slice(
+                        &u32::try_from(data.len())
+                            .expect("变长列长度超 u32")
+                            .to_le_bytes(),
+                    );
                     for offset in offsets {
                         body.extend_from_slice(&offset.to_le_bytes());
                     }
@@ -490,9 +495,9 @@ mod tests {
         let total = HEADER_LEN + info.len() + lens.len() + body.len() + trailing.len();
         let mut block = Vec::with_capacity(total);
         block.extend_from_slice(&EXPECTED_VERSION.to_le_bytes());
-        block.extend_from_slice(&(total as u32).to_le_bytes());
+        block.extend_from_slice(&u32::try_from(total).expect("块总长超 u32").to_le_bytes());
         block.extend_from_slice(&nrows.to_le_bytes());
-        block.extend_from_slice(&(cols.len() as u32).to_le_bytes());
+        block.extend_from_slice(&u32::try_from(cols.len()).expect("列数超 u32").to_le_bytes());
         block.extend_from_slice(&EXPECTED_FLAG.to_le_bytes());
         block.extend_from_slice(&0u64.to_le_bytes());
         block.extend_from_slice(&info);
@@ -504,14 +509,17 @@ mod tests {
 
     /// 变长值：u16 字节长度前缀 + 内容。
     fn var_value(bytes: &[u8]) -> Vec<u8> {
-        let mut out = (bytes.len() as u16).to_le_bytes().to_vec();
+        let mut out = u16::try_from(bytes.len())
+            .expect("变长值长度超 u16")
+            .to_le_bytes()
+            .to_vec();
         out.extend_from_slice(bytes);
         out
     }
 
     fn ucs4(text: &str) -> Vec<u8> {
         text.chars()
-            .flat_map(|ch| (ch as u32).to_le_bytes())
+            .flat_map(|ch| u32::from(ch).to_le_bytes())
             .collect()
     }
 
@@ -859,7 +867,7 @@ mod tests {
     fn supported_types_decode() {
         let fixed = |kind: u8, bytes: Vec<u8>| Col::Fixed {
             kind,
-            width: bytes.len() as u32,
+            width: u32::try_from(bytes.len()).expect("定长列宽度超 u32"),
             bitmap: vec![0],
             data: bytes,
         };

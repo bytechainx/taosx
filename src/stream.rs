@@ -33,6 +33,10 @@ impl TaosQueryStream {
     }
 
     /// 从已物化的行构造流，并记录拉取块大小提示（`chunk_hint` 必须 ≥ 1）。
+    ///
+    /// # Errors
+    ///
+    /// `chunk_hint == 0` 时返回 [`crate::TaosError::Invalid`]。
     pub fn from_rows_chunked(rows: Vec<TaosPoint>, chunk_hint: usize) -> TaosResult<Self> {
         validate_chunk_hint(chunk_hint)?;
         Ok(Self {
@@ -62,12 +66,11 @@ impl Stream for TaosQueryStream {
         if self.done {
             return Poll::Ready(None);
         }
-        match self.rows.next() {
-            Some(point) => Poll::Ready(Some(Ok(point))),
-            None => {
-                self.done = true;
-                Poll::Ready(None)
-            }
+        if let Some(point) = self.rows.next() {
+            Poll::Ready(Some(Ok(point)))
+        } else {
+            self.done = true;
+            Poll::Ready(None)
         }
     }
 }
@@ -76,6 +79,10 @@ impl TaosPool {
     /// 流式查询：先有界 collect，再按行 yield（遵守 `max_query_rows`）。
     ///
     /// 取消：丢弃 stream 即停止消费；服务端查询在 collect 阶段已完成（REST 限制）。
+    ///
+    /// # Errors
+    ///
+    /// 底层 [`TaosPool::query_series`] 校验、网络或远端执行失败时透传 [`crate::TaosError`]。
     pub async fn query_series_stream(
         &self,
         table: &str,
@@ -89,6 +96,10 @@ impl TaosPool {
     /// 带块大小提示的流式查询（语义同 [`TaosPool::query_series_stream`]）。
     ///
     /// `chunk_hint == 0` 返回 [`crate::TaosError::Invalid`]。
+    ///
+    /// # Errors
+    ///
+    /// `chunk_hint == 0` 返回 [`crate::TaosError::Invalid`]；其余查询错误由 [`TaosPool::query_series`] 透传。
     pub async fn query_series_stream_chunked(
         &self,
         table: &str,
