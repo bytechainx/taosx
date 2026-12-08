@@ -11,7 +11,7 @@ use serde::Deserialize;
 use crate::config::TsPrecision;
 use crate::error::{TaosError, TaosResult};
 
-use super::types::TaosExecResult;
+use super::types::{TaosExecResult, TaosNullableExecResult};
 
 /// TDengine REST 响应体（仅取所需字段）。
 #[derive(Debug, Deserialize)]
@@ -27,8 +27,13 @@ struct RawResponse {
     rows: Option<i64>,
 }
 
-/// 解析 TDengine REST JSON 响应。
-pub(super) fn parse_taos_json(text: &str) -> TaosResult<TaosExecResult> {
+/// 解析 TDengine REST JSON 响应，严格保留 SQL `NULL` 为 `None`（不压平为空字符串）。
+///
+/// # Errors
+///
+/// JSON 非法时返回 [`TaosError::Serialization`]；服务端返回非 0 `code` 时按
+/// [`TaosError::from_taos_code`] 分类返回。
+pub fn parse_taos_json_nullable(text: &str) -> TaosResult<TaosNullableExecResult> {
     // 解析失败只报告 serde 的位置信息：响应正文可能夹带凭据或 SQL 片段，不入消息。
     let raw: RawResponse = serde_json::from_str(text)
         .map_err(|error| TaosError::Serialization(format!("TDengine JSON 解析失败（{error}）")))?;
@@ -53,24 +58,42 @@ pub(super) fn parse_taos_json(text: &str) -> TaosResult<TaosExecResult> {
         })
         .collect::<Vec<_>>();
 
-    let mut rows: Vec<Vec<String>> = Vec::with_capacity(raw.data.len());
+    let mut rows: Vec<Vec<Option<String>>> = Vec::with_capacity(raw.data.len());
     for row in raw.data {
-        rows.push(row.iter().map(json_cell_to_string).collect());
+        rows.push(row.iter().map(json_cell_to_option_string).collect());
     }
 
     let affected_rows = if columns.first().map(String::as_str) == Some("affected_rows") {
         rows.first()
             .and_then(|row| row.first())
+            .and_then(Option::as_deref)
             .and_then(|cell| cell.parse().ok())
     } else {
         raw.rows
     };
 
-    Ok(TaosExecResult {
+    Ok(TaosNullableExecResult {
         code: raw.code,
         rows,
         columns,
         affected_rows,
+    })
+}
+
+/// 解析 TDengine REST JSON 响应（兼容路径：将 `NULL` 单元格映射为空字符串）。
+pub(super) fn parse_taos_json(text: &str) -> TaosResult<TaosExecResult> {
+    let nullable = parse_taos_json_nullable(text)?;
+    let rows = nullable
+        .rows
+        .into_iter()
+        .map(|row| row.into_iter().map(Option::unwrap_or_default).collect())
+        .collect();
+
+    Ok(TaosExecResult {
+        code: nullable.code,
+        rows,
+        columns: nullable.columns,
+        affected_rows: nullable.affected_rows,
     })
 }
 
@@ -138,20 +161,20 @@ pub(super) fn validate_decimal_schema(result: &TaosExecResult) -> TaosResult<()>
     Ok(())
 }
 
-/// 解析时间戳单元格（库数值或 RFC3339 文本）。
+/// 解析时间戳单元格（库数值或 RFC3339 文本；溢出 fail-closed，不做饱和截断）。
 pub(super) fn parse_ts_cell(raw: &str, precision: TsPrecision) -> TaosResult<i64> {
     if let Ok(value) = raw.parse::<i64>() {
-        return Ok(precision.to_nanos(value));
+        return precision.try_to_nanos(value);
     }
     if let Ok(parsed) = DateTime::parse_from_rfc3339(raw) {
-        return Ok(parsed
+        return parsed
             .timestamp_nanos_opt()
-            .unwrap_or_else(|| parsed.timestamp().saturating_mul(1_000_000_000)));
+            .ok_or_else(|| TaosError::Invalid(format!("时间戳超出 i64 纳秒表示范围: {raw}")));
     }
     if let Ok(parsed) = DateTime::<Utc>::from_str(raw) {
-        return Ok(parsed
+        return parsed
             .timestamp_nanos_opt()
-            .unwrap_or_else(|| parsed.timestamp().saturating_mul(1_000_000_000)));
+            .ok_or_else(|| TaosError::Invalid(format!("时间戳超出 i64 纳秒表示范围: {raw}")));
     }
     Err(TaosError::Invalid(format!("无法解析时间戳: {raw}")))
 }
@@ -170,25 +193,33 @@ pub(super) fn truncate(text: &str, max: usize) -> String {
     trimmed
 }
 
-/// JSON 单元格 → 字符串（保持调用方原始文本表示）。
+/// JSON 单元格 → 可空字符串（严格保留 `Value::Null` 为 `None`）。
+fn json_cell_to_option_string(value: &serde_json::Value) -> Option<String> {
+    match value {
+        serde_json::Value::Null => None,
+        serde_json::Value::String(text) => Some(text.clone()),
+        serde_json::Value::Bool(flag) => Some(flag.to_string()),
+        serde_json::Value::Number(number) => Some(number.to_string()),
+        other => Some(other.to_string()),
+    }
+}
+
+/// JSON 单元格 → 字符串（兼容路径：保持调用方原始文本表示，NULL 压平为空串）。
 ///
 /// 前瞻性局限（P2-8）：`serde_json::Number` 的 `to_string` 对 f64 可能产生
 /// 科学记数法表示（如极大/极小浮点值）。当前 TDengine REST 以 string 形式
 /// 返回数值单元格，故实际路径不受影响；整数（i64/u64）无精度损失。
 /// 若未来服务端改为原生 JSON number 返回浮点，需重新评估此表示。
+#[cfg(test)]
 fn json_cell_to_string(value: &serde_json::Value) -> String {
-    match value {
-        serde_json::Value::Null => String::new(),
-        serde_json::Value::String(text) => text.clone(),
-        serde_json::Value::Bool(flag) => flag.to_string(),
-        serde_json::Value::Number(number) => number.to_string(),
-        other => other.to_string(),
-    }
+    json_cell_to_option_string(value).unwrap_or_default()
 }
 
 #[cfg(test)]
 mod tests {
-    use super::json_cell_to_string;
+    use super::{json_cell_to_string, parse_taos_json, parse_taos_json_nullable, parse_ts_cell};
+    use crate::config::TsPrecision;
+    use crate::error::TaosError;
 
     /// P2-8：锁定 i64/u64 大值经 `json_cell_to_string` 无精度损失。
     #[test]
@@ -223,5 +254,77 @@ mod tests {
         assert_eq!(json_cell_to_string(&serde_json::json!("1.0")), "1.0");
         assert_eq!(json_cell_to_string(&serde_json::Value::Null), "");
         assert_eq!(json_cell_to_string(&serde_json::json!(true)), "true");
+    }
+
+    #[test]
+    fn parse_taos_json_nullable_preserves_null_distinct_from_empty_string() {
+        let payload = r#"{
+            "code": 0,
+            "column_meta": [["a","NCHAR",64],["b","NCHAR",64],["c","BIGINT",8]],
+            "data": [[null, "", 9223372036854775807], ["ok", null, true]]
+        }"#;
+
+        let strict = parse_taos_json_nullable(payload).expect("严格解析必须成功");
+        assert_eq!(strict.code, 0);
+        assert_eq!(strict.columns, vec!["a", "b", "c"]);
+        assert_eq!(
+            strict.rows,
+            vec![
+                vec![
+                    None,
+                    Some(String::new()),
+                    Some("9223372036854775807".to_owned()),
+                ],
+                vec![Some("ok".to_owned()), None, Some("true".to_owned())],
+            ]
+        );
+
+        // 兼容路径保持既有行为不破坏现有调用方。
+        let legacy = parse_taos_json(payload).expect("兼容解析必须成功");
+        assert_eq!(
+            legacy.rows[0],
+            vec![
+                String::new(),
+                String::new(),
+                "9223372036854775807".to_owned()
+            ]
+        );
+    }
+
+    #[test]
+    fn parse_ts_cell_rejects_numeric_and_rfc3339_overflow() {
+        // 正常值通过
+        assert_eq!(
+            parse_ts_cell("1000", TsPrecision::Ms).expect("ms"),
+            1_000_000_000
+        );
+        assert_eq!(
+            parse_ts_cell("2026-07-21T17:12:39.582758368Z", TsPrecision::Ns).expect("rfc3339"),
+            1_784_653_959_582_758_368
+        );
+
+        // 数值乘算溢出必须拒绝（不再静默饱和为 i64::MAX / i64::MIN）
+        for (raw, precision) in [
+            ("9223372036854775807", TsPrecision::Ms),
+            ("-9223372036854775808", TsPrecision::Ms),
+            ("9223372036855", TsPrecision::Ms),
+            ("9223372036854775807", TsPrecision::Us),
+            ("-9223372036854775808", TsPrecision::Us),
+        ] {
+            let err = parse_ts_cell(raw, precision).expect_err("溢出时间戳必须拒绝");
+            assert!(
+                matches!(err, TaosError::Invalid(_)),
+                "raw={raw}, precision={precision:?}, err={err:?}"
+            );
+        }
+
+        // RFC3339 超出 i64 纳秒范围（> 2262-04-11 或 < 1677-09-21）必须拒绝
+        for raw in ["2263-01-01T00:00:00Z", "1677-01-01T00:00:00Z"] {
+            let err = parse_ts_cell(raw, TsPrecision::Ns).expect_err("超范围 RFC3339 必须拒绝");
+            assert!(
+                matches!(err, TaosError::Invalid(_)),
+                "raw={raw}, err={err:?}"
+            );
+        }
     }
 }

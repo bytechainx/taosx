@@ -17,6 +17,7 @@
 
 use crate::config::TsPrecision;
 use crate::error::{TaosError, TaosResult};
+use crate::wire::RawDecimal;
 
 /// raw block 头部固定长度（字节）。
 const HEADER_LEN: usize = 28;
@@ -58,6 +59,42 @@ pub enum WsValue {
     Text(String),
     /// `JSON` / `VARBINARY` / `GEOMETRY`（类型码 15 / 16 / 20）：原样字节，不猜编码。
     Bytes(Vec<u8>),
+    /// `DECIMAL` / `DECIMAL64`（类型码 17 / 21）：受检定点数原始载体（`mantissa × 10^-scale`）。
+    Decimal(RawDecimal),
+}
+
+/// 将 8 字节小端 `DECIMAL64` 载荷按给定 `scale` 受检解码为 [`RawDecimal`]。
+///
+/// 本函数仅处理已明确取得 `scale` 的定长小端 `i64` 载荷（`scale <= 18`）；
+/// V3 raw block 列头对 `DECIMAL64`(21) 的 bit-packed `bytes` 字段未经实测夹具双证，
+/// 因此 `decode_raw_block` 仍对其保持 fail-closed。
+///
+/// # Errors
+///
+/// `bytes.len() != 8` 时返回 [`TaosError::Serialization`]；`scale > 18` 时返回
+/// [`TaosError::Invalid`]。
+pub fn decode_decimal64_le(bytes: &[u8], scale: u8) -> TaosResult<RawDecimal> {
+    let raw: [u8; 8] = bytes
+        .try_into()
+        .map_err(|_| malformed("DECIMAL64 载荷长度必须为 8 字节"))?;
+    RawDecimal::new(i128::from(i64::from_le_bytes(raw)), scale)
+}
+
+/// 将 16 字节小端 `DECIMAL`（128 位）载荷按给定 `scale` 受检解码为 [`RawDecimal`]。
+///
+/// 本函数仅处理已明确取得 `scale` 的定长小端 `i128` 载荷（`scale <= 18`）；
+/// V3 raw block 列头对 `DECIMAL`(17) 的 bit-packed `bytes` 字段未经实测夹具双证，
+/// 因此 `decode_raw_block` 仍对其保持 fail-closed。
+///
+/// # Errors
+///
+/// `bytes.len() != 16` 时返回 [`TaosError::Serialization`]；`scale > 18` 时返回
+/// [`TaosError::Invalid`]。
+pub fn decode_decimal128_le(bytes: &[u8], scale: u8) -> TaosResult<RawDecimal> {
+    let raw: [u8; 16] = bytes
+        .try_into()
+        .map_err(|_| malformed("DECIMAL 载荷长度必须为 16 字节"))?;
+    RawDecimal::new(i128::from_le_bytes(raw), scale)
 }
 
 /// [`crate::exec_sql_ws_rows`] 的完整结果集。
@@ -1017,5 +1054,34 @@ mod tests {
         let mut enough = 12;
         decode_raw_block(&block, &[8], TsPrecision::Ms, &mut enough).unwrap();
         assert_eq!(enough, 0);
+    }
+
+    #[test]
+    fn checked_decimal_le_decoders_validate_length_and_scale() {
+        let dec64 = decode_decimal64_le(&(-123_456i64).to_le_bytes(), 3).expect("DECIMAL64 解码");
+        assert_eq!(dec64.mantissa, -123_456);
+        assert_eq!(dec64.scale, 3);
+        assert_eq!(dec64.to_canonical_string(), "-123.456");
+
+        let dec128 = decode_decimal128_le(&i128::MIN.to_le_bytes(), 18).expect("DECIMAL 解码");
+        assert_eq!(dec128.mantissa, i128::MIN);
+        assert_eq!(dec128.scale, 18);
+
+        assert!(matches!(
+            decode_decimal64_le(&[0u8; 7], 2),
+            Err(TaosError::Serialization(_))
+        ));
+        assert!(matches!(
+            decode_decimal128_le(&[0u8; 8], 2),
+            Err(TaosError::Serialization(_))
+        ));
+        assert!(matches!(
+            decode_decimal64_le(&0i64.to_le_bytes(), 19),
+            Err(TaosError::Invalid(_))
+        ));
+        assert!(matches!(
+            decode_decimal128_le(&0i128.to_le_bytes(), 19),
+            Err(TaosError::Invalid(_))
+        ));
     }
 }

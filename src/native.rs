@@ -22,7 +22,7 @@ use crate::error::{TaosError, TaosResult};
 mod raw_block;
 mod rows;
 
-pub use raw_block::{WsQueryResult, WsValue};
+pub use raw_block::{decode_decimal128_le, decode_decimal64_le, WsQueryResult, WsValue};
 pub use rows::exec_sql_ws_rows;
 
 /// 构建原生 WS URL（委托配置的 `native_ws_url`，纯函数）。

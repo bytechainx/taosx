@@ -62,7 +62,8 @@
 //! # 公开 API 一览
 //!
 //! - 客户端： [`TaosPool`]（别名 [`TaosClient`]）、[`TaosPoolStats`]、
-//!   [`TaosHealth`]、[`TaosExecResult`]、[`BatchWriteReport`]、[`BatchWritePartialError`]
+//!   [`TaosHealth`]、[`TaosExecResult`]、[`TaosNullableExecResult`]、[`parse_taos_json_nullable`]、
+//!   [`BatchWriteReport`]、[`BatchWritePartialError`]
 //! - 配置： [`TaosConfig`]、[`TaosConfigBuilder`]、[`TransportMode`]、[`TsPrecision`]、
 //!   [`HARD_MAX_IN_FLIGHT`] 等硬上限常量
 //! - 错误： [`TaosError`]、[`TaosResult`]
@@ -73,7 +74,10 @@
 //! - 可靠性： [`RetryPolicy`]
 //! - 观测： [`TaosMetricsSnapshot`]、[`ws_probe_totals`]
 //! - 原生 WS： [`build_native_ws_url`]、[`connect_native_ws`]、[`exec_sql_ws`]、
-//!   [`exec_sql_ws_rows`]、[`WsQueryResult`]、[`WsValue`]、[`probe_native_tcp`]、[`validate_mode`]
+//!   [`exec_sql_ws_rows`]、[`WsQueryResult`]、[`WsValue`]、[`decode_decimal64_le`]、
+//!   [`decode_decimal128_le`]、[`probe_native_tcp`]、[`validate_mode`]
+//! - 线格式与碰撞防护： [`RawDecimal`]、[`MAX_RAW_DECIMAL_SCALE`]、
+//!   [`format_i64_safe_json_str`]、[`check_same_ns_collision`]
 
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
@@ -91,12 +95,14 @@ mod point;
 mod read_batch;
 mod retry;
 mod stream;
+mod wire;
 
 pub use batcher::{BatcherCloseError, BatcherCloseReport, WriteBatcher, WriteBatcherConfig};
 pub use client::{
     build_insert_sql_chunks, create_runtime_metrics_stable_sql, format_metric_insert_sql,
-    BatchWritePartialError, BatchWriteReport, SeriesQuery, SeriesQueryOutcome, StableSeriesGroup,
-    TaosClient, TaosExecResult, TaosHealth, TaosPool, TaosPoolStats,
+    parse_taos_json_nullable, BatchWritePartialError, BatchWriteReport, SeriesQuery,
+    SeriesQueryOutcome, StableSeriesGroup, TaosClient, TaosExecResult, TaosHealth,
+    TaosNullableExecResult, TaosPool, TaosPoolStats,
 };
 pub use config::{
     to_native_grid, GridWindow, TaosConfig, TaosConfigBuilder, TransportMode, TsPrecision,
@@ -111,10 +117,13 @@ pub use config::{
 pub use error::{TaosError, TaosResult};
 pub use metrics::{ws_probe_totals, TaosMetricsSnapshot};
 pub use native::{
-    build_native_ws_url, connect_native_ws, exec_sql_ws, exec_sql_ws_rows, probe_native_tcp,
-    validate_mode, WsQueryResult, WsValue,
+    build_native_ws_url, connect_native_ws, decode_decimal128_le, decode_decimal64_le, exec_sql_ws,
+    exec_sql_ws_rows, probe_native_tcp, validate_mode, WsQueryResult, WsValue,
 };
 pub use point::{TaosMetricPoint, TaosPoint};
 pub use read_batch::{ReadBatchReport, ReadBatcher, ReadBatcherConfig};
 pub use retry::RetryPolicy;
 pub use stream::TaosQueryStream;
+pub use wire::{
+    check_same_ns_collision, format_i64_safe_json_str, RawDecimal, MAX_RAW_DECIMAL_SCALE,
+};

@@ -191,7 +191,7 @@ pub(super) fn escape_str(value: &str) -> String {
 /// 纳秒时间戳 → 目标精度数值；不允许静默精度损失。
 pub(super) fn encode_timestamp(timestamp_ns: i64, precision: TsPrecision) -> TaosResult<i64> {
     let stored = precision.from_nanos(timestamp_ns);
-    if precision.to_nanos(stored) != timestamp_ns {
+    if precision.try_to_nanos(stored)? != timestamp_ns {
         return Err(TaosError::Invalid(format!(
             "时间戳 {timestamp_ns} ns 无法无损表示为 {} 精度（请对齐精度或改用 ns 库）",
             precision.as_str()

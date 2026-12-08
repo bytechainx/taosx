@@ -536,6 +536,11 @@ pub(super) fn encode_result_json(
                 WsValue::Timestamp { value, .. } => serde_json::to_writer(&mut output, value),
                 WsValue::Text(value) => serde_json::to_writer(&mut output, value),
                 WsValue::Bytes(value) => serde_json::to_writer(&mut output, value),
+                WsValue::Decimal(decimal) => {
+                    decimal.validate()?;
+                    let canonical = decimal.to_canonical_string();
+                    serde_json::to_writer(&mut output, &canonical)
+                }
                 WsValue::Float(value) => {
                     if !value.is_finite() {
                         return Err(TaosError::Serialization(
@@ -698,6 +703,35 @@ mod output_tests {
         output.append(b"{}").expect("期限内写入");
         output.deadline = Instant::now();
         assert!(matches!(output.finish(), Err(TaosError::Timeout(_))));
+    }
+
+    #[test]
+    fn json_output_encodes_decimal_as_canonical_string_and_rejects_bad_scale() {
+        let valid = crate::wire::RawDecimal::new(-98_765_432_109_876_543_210_i128, 6)
+            .expect("合法 RawDecimal");
+        let body = encode_result_json(
+            &serde_json::Map::new(),
+            &result(vec![vec![WsValue::Decimal(valid)]]),
+            4096,
+            deadline(),
+        )
+        .expect("Decimal 编码");
+        let decoded: serde_json::Value = serde_json::from_str(&body).expect("JSON");
+        assert_eq!(decoded["data"], json!([["-98765432109876.543210"]]));
+
+        let invalid = crate::wire::RawDecimal {
+            mantissa: 1,
+            scale: 19,
+        };
+        assert!(matches!(
+            encode_result_json(
+                &serde_json::Map::new(),
+                &result(vec![vec![WsValue::Decimal(invalid)]]),
+                4096,
+                deadline()
+            ),
+            Err(TaosError::Invalid(_))
+        ));
     }
 
     #[tokio::test]

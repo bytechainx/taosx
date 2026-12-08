@@ -20,6 +20,22 @@ pub struct TaosExecResult {
     pub affected_rows: Option<i64>,
 }
 
+/// REST 执行结果（严格保留 SQL `NULL` 语义）。
+///
+/// 与 [`TaosExecResult`] 相比，单元格保留 `Option<String>`：`Value::Null` 映射为
+/// `None`，空字符串 `""` 映射为 `Some(String::new())`，禁止把 SQL `NULL` 压平为空串。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TaosNullableExecResult {
+    /// 驱动 code（0 = 成功）。
+    pub code: i32,
+    /// 行数据（`None` 表示 SQL `NULL`，`Some("")` 表示空字符串）。
+    pub rows: Vec<Vec<Option<String>>>,
+    /// 列名（若响应携带 `column_meta`）。
+    pub columns: Vec<String>,
+    /// 受影响行数（写路径可能有）。
+    pub affected_rows: Option<i64>,
+}
+
 /// 池运行时快照。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TaosPoolStats {

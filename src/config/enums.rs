@@ -5,6 +5,8 @@
 //! （`crate::config::{TsPrecision, TransportMode}`）均不变；`config` 内其它子模块按
 //! `super::{…}` 引用。
 
+use crate::error::{TaosError, TaosResult};
+
 /// 时间戳精度（库级；`TaosPoint::timestamp_ns` 始终为纳秒，写入前按精度换算）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum TsPrecision {
@@ -60,6 +62,20 @@ impl TsPrecision {
             Self::Us => timestamp.saturating_mul(1_000),
             Self::Ms => timestamp.saturating_mul(1_000_000),
         }
+    }
+
+    /// 库时间戳数值 → 纳秒（受检乘法，溢出返回 [`TaosError::Invalid`] 而非静默饱和）。
+    ///
+    /// # Errors
+    ///
+    /// `value × self.nanos_per_unit()` 超出 `i64` 表示范围时返回 [`TaosError::Invalid`]。
+    pub fn try_to_nanos(self, value: i64) -> TaosResult<i64> {
+        value.checked_mul(self.nanos_per_unit()).ok_or_else(|| {
+            TaosError::Invalid(format!(
+                "时间戳 {value}（{}）换算为纳秒时发生 i64 溢出",
+                self.as_str()
+            ))
+        })
     }
 
     /// 每单位纳秒数。
@@ -192,6 +208,77 @@ mod grid_tests {
         assert!(to_native_grid(0, 1, -1).is_none(), "δ 必须为正");
         assert!(to_native_grid(1, 1, 1).is_none(), "空区间拒绝");
         assert!(to_native_grid(2, 1, 1).is_none(), "起止颠倒拒绝");
+    }
+
+    #[test]
+    fn try_to_nanos_succeeds_within_bounds_and_rejects_overflow() {
+        assert_eq!(
+            TsPrecision::Ns.try_to_nanos(i64::MAX).expect("ns max"),
+            i64::MAX
+        );
+        assert_eq!(
+            TsPrecision::Ns.try_to_nanos(i64::MIN).expect("ns min"),
+            i64::MIN
+        );
+        assert_eq!(TsPrecision::Us.try_to_nanos(1_500).expect("us"), 1_500_000);
+        assert_eq!(
+            TsPrecision::Ms.try_to_nanos(1_500).expect("ms"),
+            1_500_000_000
+        );
+
+        let max_us = i64::MAX / 1_000;
+        let min_us = i64::MIN / 1_000;
+        assert_eq!(
+            TsPrecision::Us.try_to_nanos(max_us).expect("us 上界精确"),
+            max_us * 1_000
+        );
+        assert_eq!(
+            TsPrecision::Us.try_to_nanos(min_us).expect("us 下界精确"),
+            min_us * 1_000
+        );
+        assert!(matches!(
+            TsPrecision::Us.try_to_nanos(max_us + 1),
+            Err(super::TaosError::Invalid(_))
+        ));
+        assert!(matches!(
+            TsPrecision::Us.try_to_nanos(min_us - 1),
+            Err(super::TaosError::Invalid(_))
+        ));
+        assert!(matches!(
+            TsPrecision::Us.try_to_nanos(i64::MAX),
+            Err(super::TaosError::Invalid(_))
+        ));
+        assert!(matches!(
+            TsPrecision::Us.try_to_nanos(i64::MIN),
+            Err(super::TaosError::Invalid(_))
+        ));
+
+        let max_ms = i64::MAX / 1_000_000;
+        let min_ms = i64::MIN / 1_000_000;
+        assert_eq!(
+            TsPrecision::Ms.try_to_nanos(max_ms).expect("ms 上界精确"),
+            max_ms * 1_000_000
+        );
+        assert_eq!(
+            TsPrecision::Ms.try_to_nanos(min_ms).expect("ms 下界精确"),
+            min_ms * 1_000_000
+        );
+        assert!(matches!(
+            TsPrecision::Ms.try_to_nanos(max_ms + 1),
+            Err(super::TaosError::Invalid(_))
+        ));
+        assert!(matches!(
+            TsPrecision::Ms.try_to_nanos(min_ms - 1),
+            Err(super::TaosError::Invalid(_))
+        ));
+        assert!(matches!(
+            TsPrecision::Ms.try_to_nanos(i64::MAX),
+            Err(super::TaosError::Invalid(_))
+        ));
+        assert!(matches!(
+            TsPrecision::Ms.try_to_nanos(i64::MIN),
+            Err(super::TaosError::Invalid(_))
+        ));
     }
 }
 

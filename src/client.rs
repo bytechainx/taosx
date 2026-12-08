@@ -32,13 +32,14 @@ mod sql;
 mod types;
 mod write;
 
+pub use response::parse_taos_json_nullable;
 pub(crate) use sql::validate_chunk_hint;
 pub use sql::{
     build_insert_sql_chunks, create_runtime_metrics_stable_sql, format_metric_insert_sql,
 };
 pub use types::{
     BatchWritePartialError, BatchWriteReport, SeriesQuery, SeriesQueryOutcome, StableSeriesGroup,
-    TaosExecResult, TaosHealth, TaosPoolStats,
+    TaosExecResult, TaosHealth, TaosNullableExecResult, TaosPoolStats,
 };
 
 use self::response::{parse_taos_json, read_response_limited, validate_decimal_schema};
