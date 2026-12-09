@@ -4,7 +4,7 @@
 # 回退时恢复 include governance-v2.0.5 + rust.yml。
 include:
   - project: "xhyperium/workspace"
-    ref: "754fbeed8eeca695ca4b7f8a689c2d8b0afaea96"
+    ref: "8e44a54bdd4dbf7ecaa1e7c8fd8d0d7168237ef4"
     file:
       - "/.gitlab/ci/templates/governance.yml"
       - "/.gitlab/ci/templates/rust-v2.1.yml"
