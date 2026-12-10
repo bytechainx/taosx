@@ -185,7 +185,7 @@ impl TaosConfigBuilder {
     ///
     /// # Errors
     ///
-    /// 配置未通过 [`TaosConfig::validate`] 时返回 [`TaosError::Config`]。
+    /// 配置未通过 [`TaosConfig::validate`] 时返回 [`crate::error::TaosError::Config`]。
     pub fn build(self) -> TaosResult<TaosConfig> {
         self.inner.validate()?;
         Ok(self.inner)
