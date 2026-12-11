@@ -37,7 +37,7 @@
 //! 不触碰库内任何既有表。
 //!
 //! ```text
-//! set -a; . /home/workspace/bytechainx/.config/taosx.env; set +a
+//! eval "$(node /home/workspace/bytechainx/scripts/lib/config-file.mjs --shell-export /home/workspace/bytechainx/.config/taosx.toml)"
 //! cd /home/workspace/bytechainx/taosx
 //! CARGO_TARGET_DIR=/home/workspace/bytechainx/.cargo/target \
 //!   cargo test --test e2e_taos -- --ignored --test-threads=1

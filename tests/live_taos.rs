@@ -5,13 +5,13 @@
 //!
 //! ```text
 //! # 主测：NativeWs（env 给原生端口 6030）
-//! set -a; . /home/workspace/bytechainx/.config/taosx.env; set +a
+//! eval "$(node /home/workspace/bytechainx/scripts/lib/config-file.mjs --shell-export /home/workspace/bytechainx/.config/taosx.toml)"
 //! cd /home/workspace/bytechainx/taosx
 //! CARGO_TARGET_DIR=/home/workspace/bytechainx/.cargo/target \
 //!   cargo test --test live_taos -- --ignored --test-threads=1
 //!
 //! # 补测：REST（env 给 taosAdapter 端口 6041）
-//! set -a; . /home/workspace/bytechainx/.config/taosx-rest.env; set +a
+//! eval "$(node /home/workspace/bytechainx/scripts/lib/config-file.mjs --shell-export /home/workspace/bytechainx/.config/taosx-rest.toml)"
 //! CARGO_TARGET_DIR=/home/workspace/bytechainx/.cargo/target \
 //!   cargo test --test live_taos -- --ignored --test-threads=1
 //! ```
