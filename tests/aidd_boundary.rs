@@ -1,14 +1,3 @@
-#![allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable,
-    reason = "集成测试允许使用 unwrap/expect/panic/unreachable 快速失败"
-)]
-#![expect(
-    clippy::doc_markdown,
-    reason = "文件头含机器解析的 AIDD 元数据行，需保持原文不插入反引号"
-)]
 //! AIDD 对抗 / 边界用例（特性 002）。
 //!
 //! 候选由 AI 生成，逐条人工复核后仅保留「结论=保留」项；丢弃项登记于 PR 描述。
@@ -25,6 +14,18 @@
 //! // AIDD: AIDD-10 批量区间读项级失败与池关闭交错 | 来源=AI | 复核=ZoneCNH/2026-12-05 | 依据=标准.md §3 与 TaosPool::close 排空契约 | 结论=保留
 //! // AIDD: AIDD-11 超级表查询结果行数取等与越界 | 来源=AI | 复核=ZoneCNH/2026-12-05 | 依据=标准.md §3 与 query_stable_series 行数上限契约 | 结论=保留
 //! // AIDD: AIDD-12 批处理请求取消与关闭交错 | 来源=AI | 复核=ZoneCNH/2026-12-05 | 依据=标准.md §3 与 ReadBatcher::query、ReadBatcher::close 契约 | 结论=保留
+
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable,
+    reason = "集成测试允许使用 unwrap/expect/panic/unreachable 快速失败"
+)]
+#![expect(
+    clippy::doc_markdown,
+    reason = "文件头含机器解析的 AIDD 元数据行，需保持原文不插入反引号"
+)]
 
 use std::time::Duration;
 

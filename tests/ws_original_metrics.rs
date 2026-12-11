@@ -1,9 +1,10 @@
+//! 原入口真实离线会话的成功、转换拒绝与输出预算指标；独立二进制隔离全局计数。
+
 #![allow(
     clippy::expect_used,
     clippy::panic,
     reason = "集成测试允许使用 expect/panic 快速失败"
 )]
-//! 原入口真实离线会话的成功、转换拒绝与输出预算指标；独立二进制隔离全局计数。
 
 use std::time::Duration;
 

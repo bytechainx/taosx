@@ -1,3 +1,5 @@
+//! 纯函数行为：SQL 分块与转义、URL 构造、模式校验、重试退避计算。
+
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -5,7 +7,6 @@
     clippy::unreachable,
     reason = "集成测试允许使用 unwrap/expect/panic/unreachable 快速失败"
 )]
-//! 纯函数行为：SQL 分块与转义、URL 构造、模式校验、重试退避计算。
 
 use std::time::Duration;
 

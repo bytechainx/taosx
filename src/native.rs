@@ -7,7 +7,11 @@
 //! 仍为单连接短会话，不含连接池或跨连接并发；不支持 V2 块格式及未确认的类型布局。
 //!
 //! - `raw_block`：V3 块解码与结果值类型；
-//! - `rows`：结果集会话、路由、释放语义与私有有界 JSON 输出。
+//! - `rows`：结果集会话和句柄释放，委托子模块抓取数据块与编码 JSON。
+// [INPUT]: 依赖 WebSocket 传输、连接配置、raw_block 与 rows。
+// [OUTPUT]: 提供原生握手、TCP 探测和两种 SQL 短会话入口。
+// [POS]: 原生 WebSocket 门面，共享帧读取和协议状态校验。
+// [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 
 use futures_util::{Stream, StreamExt};
 use tokio_tungstenite::connect_async;

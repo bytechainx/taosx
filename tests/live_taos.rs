@@ -1,10 +1,3 @@
-#![allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable,
-    reason = "集成测试允许使用 unwrap/expect/panic/unreachable 快速失败"
-)]
 //! live 真连服：TDengine 双传输（NativeWs 主测 + REST 补测）。
 //!
 //! 全部用例 `#[ignore]`，默认不参与 CI；凭据**只**从环境变量 `FOUNDATIONX_TAOSX_*`
@@ -26,6 +19,14 @@
 //! 两个用例各自固定「本模式需要的端口」，因此用任一 env 文件跑全量都能通过：
 //! `taosx.env` 给原生端口 6030、`taosx-rest.env` 给 adapter 端口 6041，二者是同一
 //! 主机的两个监听；`adapter_port()` 把前者归一为后者。
+
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable,
+    reason = "集成测试允许使用 unwrap/expect/panic/unreachable 快速失败"
+)]
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 

@@ -1,3 +1,14 @@
+//! SDD 规格对照（特性 002）：把 `docs/标准.md` 的章节条款转成可执行断言。
+//!
+//! 章节与断言一一对应，`SPEC-MAP` 表即映射清单。
+//!
+//! // SPEC-MAP: S-1 | 1. 定位 | assert_positioning
+//! // SPEC-MAP: S-2 | 2. 数据约定 | assert_data_conventions
+//! // SPEC-MAP: S-3 | 3. 资源治理 | assert_resource_governance
+//! // SPEC-MAP: S-4 | 4. 安全约定 | assert_security_conventions
+//! // SPEC-MAP: S-5 | 5. 验收 | assert_acceptance
+//! // SPEC-MAP: S-6 | 6. 质量门禁约束 | assert_gate_constraints
+
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -9,16 +20,6 @@
     clippy::doc_markdown,
     reason = "文件头含机器解析的 SPEC-MAP 映射行，需保持原文不插入反引号"
 )]
-//! SDD 规格对照（特性 002）：把 `docs/标准.md` 的章节条款转成可执行断言。
-//!
-//! 章节与断言一一对应，`SPEC-MAP` 表即映射清单。
-//!
-//! // SPEC-MAP: S-1 | 1. 定位 | assert_positioning
-//! // SPEC-MAP: S-2 | 2. 数据约定 | assert_data_conventions
-//! // SPEC-MAP: S-3 | 3. 资源治理 | assert_resource_governance
-//! // SPEC-MAP: S-4 | 4. 安全约定 | assert_security_conventions
-//! // SPEC-MAP: S-5 | 5. 验收 | assert_acceptance
-//! // SPEC-MAP: S-6 | 6. 质量门禁约束 | assert_gate_constraints
 
 use std::time::Duration;
 

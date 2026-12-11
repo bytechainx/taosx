@@ -1,14 +1,3 @@
-#![allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable,
-    reason = "集成测试允许使用 unwrap/expect/panic/unreachable 快速失败"
-)]
-#![expect(
-    clippy::doc_markdown,
-    reason = "文件头含机器解析的 TDD-PROBE 映射行，需保持原文不插入反引号"
-)]
 //! TDD 行为契约（特性 002）。
 //!
 //! 逐公开入口的「变异必红、原树必绿」对照：下表每行对应 `src/` 上的一处最小语义变异，
@@ -28,6 +17,18 @@
 //! // TDD-PROBE: TaosPool::query_series_batch | 变异：outcomes 不再按请求顺序返回 | 红=query_series_batch_preserves_order | 绿=query_series_batch_preserves_order
 //! // TDD-PROBE: TaosPool::query_stable_series | 变异：反转 TBNAME 分组顺序或将 ORDER BY ts 改为 DESC | 红=query_stable_series_groups_by_tbname | 绿=query_stable_series_groups_by_tbname
 //! // TDD-PROBE: ReadBatcher | 变异：max_requests 阈值比较由 >= 改为 > | 红=read_batcher_flushes_at_request_threshold | 绿=read_batcher_flushes_at_request_threshold
+
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable,
+    reason = "集成测试允许使用 unwrap/expect/panic/unreachable 快速失败"
+)]
+#![expect(
+    clippy::doc_markdown,
+    reason = "文件头含机器解析的 TDD-PROBE 映射行，需保持原文不插入反引号"
+)]
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;

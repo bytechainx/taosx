@@ -2,8 +2,7 @@
 //!
 //! 布局依据 03a §4（taosadapter `driver/common/parser/block.go` 与 taos-connector-rust
 //! `raw/mod.rs` 双证），`version` / `flag` 取值依据特性 009 `research.md` §4 实测。
-//! 全部字段小端：
-//!
+//! 全部字段小端。
 //! ```text
 //! 0   version u32 | 4 length u32 | 8 nrows u32 | 12 ncols u32 | 16 flag u32 | 20 group_id u64
 //! 28  列信息 ncols × 5 字节 {type:u8, bytes:u32}
@@ -14,6 +13,11 @@
 //!
 //! 解码分两遍：第一遍只校验边界、记录每列切片（不分配行值），第二遍才物化。这样在分配
 //! `rows × cols` 个单元之前已证明每列至少占 `rows` 字节，分配量受块长约束。
+
+// [INPUT]: 依赖 fetch_block 的 V3 二进制载荷、查询列类型与时间戳精度。
+// [OUTPUT]: 提供类型化行值、V3 块解码与定点数载荷解码。
+// [POS]: native 的二进制解码边界，先校验列切片再物化行值。
+// [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 
 use crate::config::TsPrecision;
 use crate::error::{TaosError, TaosResult};
@@ -111,7 +115,7 @@ pub struct WsQueryResult {
     pub rows: Vec<Vec<WsValue>>,
 }
 
-/// 单块解码结果；`nrows` / `col_lengths` 供会话层与 `fetch` 响应交叉核对。
+/// 单块解码结果，供会话层核对实际行数与列长度。
 #[derive(Debug)]
 pub(super) struct DecodedBlock {
     pub(super) col_lengths: Vec<u32>,
@@ -212,34 +216,8 @@ pub(super) fn decode_raw_block(
     precision: TsPrecision,
     text_budget: &mut usize,
 ) -> TaosResult<DecodedBlock> {
-    if block.len() < HEADER_LEN {
-        return Err(malformed("块长不足 28 字节头"));
-    }
-    let version = read_u32(block, 0)?;
-    if version != EXPECTED_VERSION {
-        return Err(malformed(&format!(
-            "version={version} 与实测值 {EXPECTED_VERSION} 不符"
-        )));
-    }
-    let length = to_usize(read_u32(block, 4)?)?;
-    if length != block.len() {
-        return Err(malformed(&format!(
-            "length 字段 {length} 与实际块长 {} 不符",
-            block.len()
-        )));
-    }
-    let nrows = to_usize(read_u32(block, 8)?)?;
-    let ncols = to_usize(read_u32(block, 12)?)?;
-    let flag = read_u32(block, 16)?;
-    if flag != EXPECTED_FLAG {
-        return Err(malformed(&format!(
-            "flag=0x{flag:08x} 与实测值 0x{EXPECTED_FLAG:08x} 不符"
-        )));
-    }
-    if ncols == 0 || ncols != fields_types.len() {
-        return Err(malformed("ncols 与 query fields_types 列数不符"));
-    }
-
+    let ncols = fields_types.len();
+    let nrows = read_block_header(block, ncols)?;
     let mut cursor = HEADER_LEN;
     let col_info = take(
         block,
@@ -306,10 +284,53 @@ pub(super) fn decode_raw_block(
     }
     // 此处 `cursor <= block.len()` 已由 `take` 保证；剩余尾部字节按上文说明忽略。
 
+    let rows = materialize_rows(&views, nrows, precision, text_budget)?;
+    Ok(DecodedBlock { col_lengths, rows })
+}
+
+/// 校验块头与查询列数，返回块内行数。
+fn read_block_header(block: &[u8], expected_cols: usize) -> TaosResult<usize> {
+    if block.len() < HEADER_LEN {
+        return Err(malformed("块长不足 28 字节头"));
+    }
+    let version = read_u32(block, 0)?;
+    if version != EXPECTED_VERSION {
+        return Err(malformed(&format!(
+            "version={version} 与实测值 {EXPECTED_VERSION} 不符"
+        )));
+    }
+    let length = to_usize(read_u32(block, 4)?)?;
+    if length != block.len() {
+        return Err(malformed(&format!(
+            "length 字段 {length} 与实际块长 {} 不符",
+            block.len()
+        )));
+    }
+    let nrows = to_usize(read_u32(block, 8)?)?;
+    let ncols = to_usize(read_u32(block, 12)?)?;
+    let flag = read_u32(block, 16)?;
+    if flag != EXPECTED_FLAG {
+        return Err(malformed(&format!(
+            "flag=0x{flag:08x} 与实测值 0x{EXPECTED_FLAG:08x} 不符"
+        )));
+    }
+    if ncols == 0 || ncols != expected_cols {
+        return Err(malformed("ncols 与 query fields_types 列数不符"));
+    }
+    Ok(nrows)
+}
+
+fn materialize_rows(
+    views: &[ColumnView<'_>],
+    nrows: usize,
+    precision: TsPrecision,
+    text_budget: &mut usize,
+) -> TaosResult<Vec<Vec<WsValue>>> {
+    let ncols = views.len();
     // 第二遍：物化。每列至少占 nrows 字节（位图+定宽 ≥ nrows，offsets = 4×nrows），
     // 故 rows×cols 单元数已受块长约束。
     let mut rows: Vec<Vec<WsValue>> = (0..nrows).map(|_| Vec::with_capacity(ncols)).collect();
-    for view in &views {
+    for view in views {
         for (row, values) in rows.iter_mut().enumerate() {
             let value = match view {
                 ColumnView::Fixed {
@@ -340,7 +361,7 @@ pub(super) fn decode_raw_block(
             values.push(value);
         }
     }
-    Ok(DecodedBlock { col_lengths, rows })
+    Ok(rows)
 }
 
 /// 定长值解码；`bytes` 长度已由调用方保证等于类型宽度。

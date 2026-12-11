@@ -1,3 +1,9 @@
+//! 批量读路径离线契约：本地 TCP mock 按请求内容分类应答，覆盖
+//! `query_series_batch` / `query_stable_series` / `ReadBatcher`。
+//!
+//! mock 不回放固定序列，而是按 SQL 关键字分发（`DESCRIBE` / `TBNAME` /
+//! `SELECT` / 表名），因此天然支持 `query_series_batch` 的并发乱序请求。
+
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -5,11 +11,6 @@
     clippy::unreachable,
     reason = "集成测试允许使用 unwrap/expect/panic/unreachable 快速失败"
 )]
-//! 批量读路径离线契约：本地 TCP mock 按请求内容分类应答，覆盖
-//! `query_series_batch` / `query_stable_series` / `ReadBatcher`。
-//!
-//! mock 不回放固定序列，而是按 SQL 关键字分发（`DESCRIBE` / `TBNAME` /
-//! `SELECT` / 表名），因此天然支持 `query_series_batch` 的并发乱序请求。
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;

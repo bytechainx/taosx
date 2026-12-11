@@ -1,10 +1,3 @@
-#![allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable,
-    reason = "集成测试允许使用 unwrap/expect/panic/unreachable 快速失败"
-)]
 //! 原生 WS `conn` 会话握手的离线用例（阶段 1）。
 //!
 //! `TDengine` 的 `/rest/ws` 是**两步协议**：先发 `{"action":"conn",…}` 建会话，服务端回
@@ -22,6 +15,14 @@
 //! （③ 那条先红于「缺握手」，**不是**于错误信封）。
 //!
 //! 成功路径读取合成 INT 块直到 completed，并保留源元数据；错误路径仍逐阶段拒绝。
+
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable,
+    reason = "集成测试允许使用 unwrap/expect/panic/unreachable 快速失败"
+)]
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;

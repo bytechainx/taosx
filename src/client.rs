@@ -4,27 +4,28 @@
 //! - 并发：`max_in_flight` 信号量 + in-flight 计数 + 关闭排空。
 //! - SQL 安全：标识符白名单校验、tag 值十六进制子表编码、字面量转义。
 //!
-//! 生产段超 800 行，故按职责拆出 4 个子模块；门面保留池类型、连接与执行核心，
-//! 以及原有的内联单元测试（测试与源码同文件）。公共路径由下方 `pub use` 保持不变。
+//! 本模块定义池状态和公共入口，各子模块提供具体实现；公共类型由下方 `pub use` 导出。
 //!
+//! - [`pool`]：连接与并发许可，委托子模块提供健康检查和 SQL 执行
 //! - [`types`]：公共数据类型（执行结果、池统计、健康快照、批量写入报告）
 //! - [`sql`]：SQL 构造与安全校验（标识符白名单、字面量转义、时间戳精度换算）
 //! - [`response`]：REST 响应解析与限额读取
 //! - [`write`](mod@write)：批量写入与区间查询方法组
 //!
 //! 端到端用法见 crate 根文档。
+// [INPUT]: 依赖配置、错误类型、指标计数和 reqwest。
+// [OUTPUT]: 定义 TaosPool 与 TaosClient，导出客户端数据类型与 SQL 构造函数。
+// [POS]: REST 客户端门面，集中持有连接池状态。
+// [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, RwLock};
 
 use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore};
-use tokio::time::timeout;
-use tracing::debug;
 
-use crate::config::{TaosConfig, TransportMode, TsPrecision};
+use crate::config::{TaosConfig, TsPrecision};
 use crate::error::{TaosError, TaosResult};
-use crate::metrics::{OpCounters, TaosMetricsSnapshot};
-use crate::native;
+use crate::metrics::OpCounters;
 
 mod pool;
 mod response;

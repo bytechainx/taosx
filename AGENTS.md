@@ -21,6 +21,8 @@ src/
 ├── read_batch.rs      # ReadBatcher / ReadBatcherConfig / ReadBatchReport
 ├── client.rs          # TaosPool 连接池 + build_insert_sql_chunks 分块 SQL 构造
 ├── client/            # 连接池实现子模块
+│   ├── pool.rs        # 池构造、主机故障转移、并发许可与关闭排空
+│   ├── pool/          # 池健康检查与 SQL 执行（health.rs、query.rs）
 │   ├── response.rs    # 响应解析
 │   ├── sql.rs         # SQL 执行与标识符校验
 │   ├── types.rs       # 含 SeriesQuery / SeriesQueryOutcome / StableSeriesGroup
@@ -31,10 +33,15 @@ src/
 │   ├── builder.rs     # TaosConfigBuilder（链式覆盖）
 │   ├── endpoint.rs    # REST / WS 端点 URL 与连接尝试主机序列
 │   ├── enums.rs       # TsPrecision / TransportMode
-│   └── parse.rs       # TOML 反序列化、env 读取、主机与标识符校验
+│   ├── parse.rs       # TOML 反序列化、env 读取、主机与标识符校验
+│   └── validation.rs  # 配置资源上限、超时、端点与认证校验
 ├── error.rs           # TaosError / TaosResult
 ├── metrics.rs         # TaosMetricsSnapshot / ws_probe_totals 观测指标
 ├── native.rs          # 原生 WebSocket 握手、短会话 SQL 执行、TCP 探测
+├── native/            # 原生 WebSocket 结果读取
+│   ├── raw_block.rs   # V3 块校验与行值解码
+│   ├── rows.rs        # 结果集会话、元数据校验与句柄释放
+│   └── rows/          # 数据块抓取与有界 JSON 编码（fetch.rs、json.rs）
 ├── point.rs           # TaosPoint 数据点
 ├── retry.rs           # RetryPolicy 重试策略
 └── stream.rs          # TaosQueryStream 有界查询流

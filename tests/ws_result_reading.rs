@@ -1,12 +1,13 @@
+//! 原入口完整结果读取的离线合成反例，不代表 T1 服务端实测。
+//!
+//! raw block 的 version=1、flag=0x80000000 采用已独核取值；块内容仍为离线合成样本，不代表 T1 服务端实测。
+//! 返回 String 的 data 数组是本测试要求的本地结果表示，不承诺它是 wire 协议字段。
+
 #![allow(
     clippy::expect_used,
     clippy::panic,
     reason = "集成测试允许使用 expect/panic 快速失败"
 )]
-//! 原入口完整结果读取的离线合成反例，不代表 T1 服务端实测。
-//!
-//! raw block 的 version=1、flag=0x80000000 采用已独核取值；块内容仍为离线合成样本，不代表 T1 服务端实测。
-//! 返回 String 的 data 数组是本测试要求的本地结果表示，不承诺它是 wire 协议字段。
 
 use std::time::Duration;
 

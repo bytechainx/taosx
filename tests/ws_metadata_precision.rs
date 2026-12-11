@@ -1,9 +1,10 @@
+//! 原始 Text 元数据的未知大整数与大指数保真；两个入口均实际读完合成 INT 块。
+
 #![allow(
     clippy::expect_used,
     clippy::panic,
     reason = "集成测试允许使用 expect/panic 快速失败"
 )]
-//! 原始 Text 元数据的未知大整数与大指数保真；两个入口均实际读完合成 INT 块。
 
 use std::time::Duration;
 

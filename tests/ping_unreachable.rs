@@ -1,3 +1,5 @@
+//! 不可达地址的失败路径：`ping` / `connect` / 原生 WS 必须返回 `Err`，`health_check` 给出未就绪信封。
+
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -5,7 +7,6 @@
     clippy::unreachable,
     reason = "集成测试允许使用 unwrap/expect/panic/unreachable 快速失败"
 )]
-//! 不可达地址的失败路径：`ping` / `connect` / 原生 WS 必须返回 `Err`，`health_check` 给出未就绪信封。
 
 use std::time::Duration;
 

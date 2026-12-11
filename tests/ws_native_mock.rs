@@ -1,10 +1,3 @@
-#![allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unreachable,
-    reason = "集成测试允许使用 unwrap/expect/panic/unreachable 快速失败"
-)]
 //! 原生 WebSocket 层离线 mock 测试（P1-5 覆盖补全）。
 //!
 //! 协议为**两步**：先 `{"action":"conn",…}` 建会话，服务端回 `code == 0` 后才发
@@ -12,6 +5,14 @@
 //! 覆盖 Text 帧解析、Binary 帧解码与**两阶段各自**的非数据帧 fail-closed。
 //! 握手与错误映射的细分用例（非 0 code / 畸形状态字段 / P5 对照）见
 //! `tests/ws_conn_handshake.rs`。
+
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable,
+    reason = "集成测试允许使用 unwrap/expect/panic/unreachable 快速失败"
+)]
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;

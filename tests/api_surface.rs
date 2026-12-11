@@ -1,3 +1,5 @@
+//! 公共 API 表面与线程安全契约。
+
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -5,7 +7,6 @@
     clippy::unreachable,
     reason = "集成测试允许使用 unwrap/expect/panic/unreachable 快速失败"
 )]
-//! 公共 API 表面与线程安全契约。
 
 use std::time::Duration;
 

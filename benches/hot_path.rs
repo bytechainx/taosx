@@ -1,3 +1,7 @@
+//! taosx 热路径：`TaosConfig` 构建校验 + `build_insert_sql_chunks` 分块 SQL 构造。
+//!
+//! 纯本地路径，不发起任何网络请求、不依赖 `TDengine` 服务。
+
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -6,9 +10,7 @@
     reason = "基准测试允许使用 unwrap/expect/panic/unreachable 快速失败"
 )]
 #![expect(clippy::print_stdout, reason = "基准测试需向标准输出打印耗时结果")]
-//! taosx 热路径：`TaosConfig` 构建校验 + `build_insert_sql_chunks` 分块 SQL 构造。
-//!
-//! 纯本地路径，不发起任何网络请求、不依赖 `TDengine` 服务。
+
 use std::hint::black_box;
 use std::time::Instant;
 

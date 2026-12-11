@@ -1,3 +1,10 @@
+//! `exec_sql_ws_rows` 离线 mock 端到端测试（特性 009 T2 / T4 / T5）。
+//!
+//! mock 服务端记录客户端发出的每个 JSON 请求，并按 action 回帧（回显 `req_id`）。
+//! JSON 响应帧均为合成数据（顶层 `_synthetic: true` + `_note`）；`fetch_block` 成功帧
+//! 直接使用真实夹具 `tests/fixtures/fetch-block-20261012.bin`（`_synthetic: false`）。
+//! `free_result` 一律不回帧，用以证明客户端不等待其响应。
+
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -5,12 +12,6 @@
     clippy::unreachable,
     reason = "集成测试允许使用 unwrap/expect/panic/unreachable 快速失败"
 )]
-//! `exec_sql_ws_rows` 离线 mock 端到端测试（特性 009 T2 / T4 / T5）。
-//!
-//! mock 服务端记录客户端发出的每个 JSON 请求，并按 action 回帧（回显 `req_id`）。
-//! JSON 响应帧均为合成数据（顶层 `_synthetic: true` + `_note`）；`fetch_block` 成功帧
-//! 直接使用真实夹具 `tests/fixtures/fetch-block-20261012.bin`（`_synthetic: false`）。
-//! `free_result` 一律不回帧，用以证明客户端不等待其响应。
 
 use std::time::{Duration, Instant};
 
