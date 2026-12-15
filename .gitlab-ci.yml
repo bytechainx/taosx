@@ -1,17 +1,19 @@
-# GitLab CI — infra/taosx（Rust 模板 v2.1.0 Wave 2 · #1738 / #1739）
+# GitLab CI — infra/taosx（Rust 模板 v2.2）
 # 合并 cargo-fmt/cargo-clippy/cargo-test/cargo-doctest/cargo-doc 为单作业共享 target/ + 隔离 sccache broker，
 # 复用模板内建 rust-pilot-msrv（MSRV=1.88），保留 supply-chain 与 subrepo-evidence-gate；
 # 回退时恢复 include governance-v2.0.5 + rust.yml。
 include:
   - project: "xhyperium/workspace"
-    ref: "5be47b0f5633c30c1ad0c6f2c7a078e6752c971d"
+    ref: "af5e6828cc101c9175f1e302a5c006b8df9520ab"
     file:
       - "/.gitlab/ci/templates/governance.yml"
-      - "/.gitlab/ci/templates/rust-v2.1.yml"
+      - "/.gitlab/ci/templates/rust-v2.2.yml"
 
 variables:
   CARGO_TERM_COLOR: always
   MSRV: "1.88"
+  RUST_V22_TEMPLATE_REF: "af5e6828cc101c9175f1e302a5c006b8df9520ab"
+  GIT_GOV_GATE_ZERO_WORKTREE: "true"
 
 .rust:
   image: git.xhyperium.com:5050/xhyperium/workspace/rust-ci@sha256:e28758ede290ecc61a1cd96bf5fe45258d68b42273c74ca654e7dce30f2c4a30
