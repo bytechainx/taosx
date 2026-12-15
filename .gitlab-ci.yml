@@ -4,7 +4,7 @@
 # 回退时恢复 include governance-v2.0.5 + rust.yml。
 include:
   - project: "xhyperium/workspace"
-    ref: "f411e330a845e27d1ba4ffd41a69a6acfcf46d4e"
+    ref: "5be47b0f5633c30c1ad0c6f2c7a078e6752c971d"
     file:
       - "/.gitlab/ci/templates/governance.yml"
       - "/.gitlab/ci/templates/rust-v2.1.yml"
@@ -14,7 +14,7 @@ variables:
   MSRV: "1.88"
 
 .rust:
-  image: git.xhyperium.com:5050/xhyperium/workspace/rust-ci@sha256:e15c3d99d2f490fc3f341d0f100e8a5c51792999ab531387fbea79c1c34ccd92
+  image: git.xhyperium.com:5050/xhyperium/workspace/rust-ci@sha256:e28758ede290ecc61a1cd96bf5fe45258d68b42273c74ca654e7dce30f2c4a30
   tags: [ci-rust]
   cache:
     key: "${CI_TRUST_LEVEL}-rust-v2-src-${CI_PROJECT_PATH_SLUG}"
