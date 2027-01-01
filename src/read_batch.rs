@@ -42,10 +42,7 @@ pub struct ReadBatcherConfig {
 
 impl Default for ReadBatcherConfig {
     fn default() -> Self {
-        Self {
-            max_requests: 64,
-            flush_interval: Duration::from_millis(20),
-        }
+        Self { max_requests: 64, flush_interval: Duration::from_millis(20) }
     }
 }
 
@@ -102,9 +99,7 @@ pub struct ReadBatcher {
 
 impl std::fmt::Debug for ReadBatcher {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("ReadBatcher")
-            .field("pool", &self.pool)
-            .finish_non_exhaustive()
+        f.debug_struct("ReadBatcher").field("pool", &self.pool).finish_non_exhaustive()
     }
 }
 
@@ -148,31 +143,30 @@ impl ReadBatcher {
     ) -> TaosResult<Vec<TaosPoint>> {
         let handle = runtime_handle()?;
         let (reply, received) = oneshot::channel();
-        let flush =
-            {
-                let mut guard = lock_inner(&self.inner);
-                if guard.closing.is_some() {
-                    return Err(closed_error());
-                }
-                guard.pending.push_back(PendingRead {
-                    table: table.to_owned(),
-                    start_ns,
-                    end_ns,
-                    reply,
-                });
-                let flush = if guard.pending.len() >= guard.config.max_requests.max(1) {
-                    Arc::clone(&self.flushing).try_lock_owned().ok()
-                } else {
-                    None
-                };
-                if flush.is_none() && guard.window.is_none() {
-                    let started = Instant::now();
-                    let interval = guard.config.flush_interval.max(Duration::from_millis(1));
-                    let (cancel, mut cancelled) = oneshot::channel();
-                    guard.window = Some(cancel);
-                    let batcher = self.task_context();
-                    let timer_handle = handle.clone();
-                    handle.spawn(async move {
+        let flush = {
+            let mut guard = lock_inner(&self.inner);
+            if guard.closing.is_some() {
+                return Err(closed_error());
+            }
+            guard.pending.push_back(PendingRead {
+                table: table.to_owned(),
+                start_ns,
+                end_ns,
+                reply,
+            });
+            let flush = if guard.pending.len() >= guard.config.max_requests.max(1) {
+                Arc::clone(&self.flushing).try_lock_owned().ok()
+            } else {
+                None
+            };
+            if flush.is_none() && guard.window.is_none() {
+                let started = Instant::now();
+                let interval = guard.config.flush_interval.max(Duration::from_millis(1));
+                let (cancel, mut cancelled) = oneshot::channel();
+                guard.window = Some(cancel);
+                let batcher = self.task_context();
+                let timer_handle = handle.clone();
+                handle.spawn(async move {
                     let flush = tokio::select! {
                         biased;
                         _ = &mut cancelled => return,
@@ -186,9 +180,9 @@ impl ReadBatcher {
                         let _ = batcher.run_flush(&timer_handle, flush, FlushMode::Normal).await;
                     }
                 });
-                }
-                flush
-            };
+            }
+            flush
+        };
         if let Some(flush) = flush {
             let _ = self.run_flush(&handle, flush, FlushMode::Normal).await;
         }
@@ -232,22 +226,17 @@ impl ReadBatcher {
                     let close_handle = handle.clone();
                     handle.spawn(async move {
                         let flush = Arc::clone(&batcher.flushing).lock_owned().await;
-                        let result = batcher
-                            .run_flush(&close_handle, flush, FlushMode::Close)
-                            .await;
+                        let result =
+                            batcher.run_flush(&close_handle, flush, FlushMode::Close).await;
                         done.send_replace(Some(result.map_err(|_| ())));
                     });
                     completion
                 })
                 .clone()
         };
-        let result = *completion
-            .wait_for(Option::is_some)
-            .await
-            .map_err(|_| interrupted_error())?;
-        result
-            .ok_or_else(interrupted_error)?
-            .map_err(|()| interrupted_error())
+        let result =
+            *completion.wait_for(Option::is_some).await.map_err(|_| interrupted_error())?;
+        result.ok_or_else(interrupted_error)?.map_err(|()| interrupted_error())
     }
 
     /// 当前待发请求数。
@@ -349,16 +338,8 @@ struct BatchSettlementGuard {
 impl BatchSettlementGuard {
     fn settle(mut self, outcomes: Vec<SeriesQueryOutcome>) -> ReadBatchReport {
         let taken = self.taken.take().unwrap_or_default();
-        let ok = outcomes
-            .iter()
-            .take(taken.len())
-            .filter(|outcome| outcome.result.is_ok())
-            .count();
-        let report = ReadBatchReport {
-            requests: taken.len(),
-            ok,
-            failed: taken.len() - ok,
-        };
+        let ok = outcomes.iter().take(taken.len()).filter(|outcome| outcome.result.is_ok()).count();
+        let report = ReadBatchReport { requests: taken.len(), ok, failed: taken.len() - ok };
         let mut guard = lock_inner(&self.inner);
         guard.total_ok = guard.total_ok.saturating_add(report.ok);
         guard.total_failed = guard.total_failed.saturating_add(report.failed);
@@ -367,9 +348,8 @@ impl BatchSettlementGuard {
         drop(guard);
         let mut outcomes = outcomes.into_iter();
         for pending in taken {
-            let result = outcomes
-                .next()
-                .map_or_else(|| Err(interrupted_error()), |outcome| outcome.result);
+            let result =
+                outcomes.next().map_or_else(|| Err(interrupted_error()), |outcome| outcome.result);
             let _ = pending.reply.send(result);
         }
         report
@@ -427,10 +407,7 @@ mod tests {
     fn reentrant_reader() -> (Arc<ReadBatcher>, Arc<TotalsWaker>) {
         let batcher = Arc::new(ReadBatcher::new(
             TaosPool::new(TaosConfig::default()).expect("连接池"),
-            ReadBatcherConfig {
-                max_requests: 3,
-                flush_interval: Duration::from_secs(60),
-            },
+            ReadBatcherConfig { max_requests: 3, flush_interval: Duration::from_secs(60) },
         ));
         let reader = Arc::new(TotalsWaker {
             batcher: Arc::clone(&batcher),
@@ -444,10 +421,7 @@ mod tests {
         let (batcher, reader) = reentrant_reader();
         let waker = Waker::from(Arc::clone(&reader));
         let mut query = pin!(batcher.query("btc", 2, 1));
-        assert!(query
-            .as_mut()
-            .poll(&mut Context::from_waker(&waker))
-            .is_pending());
+        assert!(query.as_mut().poll(&mut Context::from_waker(&waker)).is_pending());
 
         let report = batcher.flush().await.expect("正常结算");
         assert_eq!((report.requests, report.ok, report.failed), (1, 0, 1));
@@ -468,21 +442,14 @@ mod tests {
         lock_inner(&batcher.inner).panic_on_flush = true;
 
         let flushed = batcher.flush().await;
-        for result in [
-            flushed.map(|_| ()),
-            first.await.map(|_| ()),
-            second.await.map(|_| ()),
-        ] {
+        for result in [flushed.map(|_| ()), first.await.map(|_| ()), second.await.map(|_| ())] {
             assert!(matches!(
                 result,
                 Err(TaosError::Unavailable(message)) if message == "ReadBatcher 刷写任务异常中止"
             ));
         }
         assert_eq!(batcher.totals().await, (0, 2));
-        assert_eq!(
-            *reader.observed.lock().expect("唤醒记录"),
-            [Some((0, 2)); 2]
-        );
+        assert_eq!(*reader.observed.lock().expect("唤醒记录"), [Some((0, 2)); 2]);
         assert_eq!(batcher.pending_len().await, 0);
         let report = tokio::time::timeout(Duration::from_secs(2), batcher.close())
             .await

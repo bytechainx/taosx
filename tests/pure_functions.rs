@@ -26,12 +26,7 @@ fn taos_point_constructor_keeps_protocol_cells() {
     assert_eq!(borrowed.tag_value, "BTC/USDT");
     assert_eq!(borrowed.values, ["1.2300", "4.5600"]);
 
-    let owned = TaosPoint::new(
-        String::from("BTC"),
-        43,
-        String::from("0.1"),
-        String::from("0.2"),
-    );
+    let owned = TaosPoint::new(String::from("BTC"), 43, String::from("0.1"), String::from("0.2"));
     assert_eq!(owned, TaosPoint::new("BTC", 43, "0.1", "0.2"));
     assert_ne!(owned, borrowed);
 
@@ -41,16 +36,11 @@ fn taos_point_constructor_keeps_protocol_cells() {
 
 #[test]
 fn insert_sql_chunks_partition_by_rows() {
-    let points: Vec<TaosPoint> = (0..5)
-        .map(|index| point("BTC", index * 1_000_000))
-        .collect();
+    let points: Vec<TaosPoint> = (0..5).map(|index| point("BTC", index * 1_000_000)).collect();
     let chunks = build_insert_sql_chunks("ticks", &points, TsPrecision::Ms, 2).expect("分块");
     assert_eq!(chunks.len(), 3, "5 行按 2 行/批应得到 2+2+1");
     for (index, chunk) in chunks.iter().enumerate() {
-        assert!(
-            chunk.starts_with("INSERT INTO "),
-            "chunk {index} 前缀错误: {chunk}"
-        );
+        assert!(chunk.starts_with("INSERT INTO "), "chunk {index} 前缀错误: {chunk}");
         assert!(chunk.contains("VALUES"), "chunk {index} 缺少 VALUES");
         assert!(chunk.contains("USING `ticks`"), "chunk {index} 缺少 USING");
         assert!(chunk.contains("'1.0'"));
@@ -77,18 +67,14 @@ fn insert_sql_chunks_partition_by_rows() {
     let error = build_insert_sql_chunks("bad table", &points, TsPrecision::Ms, 1)
         .expect_err("非法表名必须拒绝");
     assert!(matches!(error, TaosError::Invalid(_)), "{error:?}");
-    assert!(
-        !error.to_string().contains("bad table"),
-        "错误不得回显非法标识符: {error}"
-    );
+    assert!(!error.to_string().contains("bad table"), "错误不得回显非法标识符: {error}");
 }
 
 #[test]
 fn insert_sql_escapes_literals_and_hex_encodes_subtable() {
     let hostile = TaosPoint::new("a'; DROP DATABASE x; --", 1, "1'0", "2\\0");
-    let sql = build_insert_sql_chunks("ticks", &[hostile], TsPrecision::Ns, 1)
-        .expect("分块")
-        .remove(0);
+    let sql =
+        build_insert_sql_chunks("ticks", &[hostile], TsPrecision::Ns, 1).expect("分块").remove(0);
 
     // tag 值经十六进制编码进入子表名，原样文本只出现在被转义的 TAGS 字面量中。
     assert!(!sql.contains("a'; DROP"), "tag 值不得原样进入标识符: {sql}");
@@ -134,10 +120,7 @@ fn native_ws_url_and_mode_validation() {
     assert_eq!(build_native_ws_url(&plain), "ws://127.0.0.1:6041/rest/ws");
     assert_eq!(plain.native_ws_url(), "ws://127.0.0.1:6041/rest/ws");
     assert_eq!(plain.rest_sql_url(), "http://127.0.0.1:6041/rest/sql");
-    assert_eq!(
-        plain.rest_sql_db_url(),
-        "http://127.0.0.1:6041/rest/sql/infra_draft"
-    );
+    assert_eq!(plain.rest_sql_db_url(), "http://127.0.0.1:6041/rest/sql/infra_draft");
 
     let secure = TaosConfig {
         host: "td.example".to_owned(),
@@ -146,38 +129,24 @@ fn native_ws_url_and_mode_validation() {
         password: "p".to_owned(),
         ..TaosConfig::default()
     };
-    assert_eq!(
-        build_native_ws_url(&secure),
-        "wss://td.example:6041/rest/ws"
-    );
+    assert_eq!(build_native_ws_url(&secure), "wss://td.example:6041/rest/ws");
     assert_eq!(secure.rest_sql_url(), "https://td.example:6041/rest/sql");
 
-    let ipv6 = TaosConfig {
-        host: "::1".to_owned(),
-        ..TaosConfig::default()
-    };
+    let ipv6 = TaosConfig { host: "::1".to_owned(), ..TaosConfig::default() };
     assert_eq!(ipv6.rest_sql_url(), "http://[::1]:6041/rest/sql");
     assert_eq!(build_native_ws_url(&ipv6), "ws://[::1]:6041/rest/ws");
     assert_eq!(ipv6.rest_sql_endpoint().expect("可解析").port(), Some(6041));
 
     for mode in [TransportMode::Rest, TransportMode::NativeWs] {
-        let config = TaosConfig {
-            transport: mode,
-            ..TaosConfig::default()
-        };
+        let config = TaosConfig { transport: mode, ..TaosConfig::default() };
         validate_mode(&config).expect("两种模式都必须通过校验");
     }
-    let error = validate_mode(&TaosConfig {
-        max_in_flight: 0,
-        ..TaosConfig::default()
-    })
-    .expect_err("max_in_flight = 0 必须拒绝");
+    let error = validate_mode(&TaosConfig { max_in_flight: 0, ..TaosConfig::default() })
+        .expect_err("max_in_flight = 0 必须拒绝");
     assert!(matches!(error, TaosError::Config(_)), "{error:?}");
-    let error = validate_mode(&TaosConfig {
-        host: "td.example".to_owned(),
-        ..TaosConfig::default()
-    })
-    .expect_err("远程明文必须拒绝");
+    let error =
+        validate_mode(&TaosConfig { host: "td.example".to_owned(), ..TaosConfig::default() })
+            .expect_err("远程明文必须拒绝");
     assert!(matches!(error, TaosError::Config(_)), "{error:?}");
 }
 
@@ -195,19 +164,10 @@ fn precision_and_mode_parsing() {
 
     assert_eq!(TransportMode::parse("rest"), Some(TransportMode::Rest));
     assert_eq!(TransportMode::parse("http"), Some(TransportMode::Rest));
-    assert_eq!(
-        TransportMode::parse("native"),
-        Some(TransportMode::NativeWs)
-    );
+    assert_eq!(TransportMode::parse("native"), Some(TransportMode::NativeWs));
     assert_eq!(TransportMode::parse("ws"), Some(TransportMode::NativeWs));
-    assert_eq!(
-        TransportMode::parse("native_ws"),
-        Some(TransportMode::NativeWs)
-    );
-    assert_eq!(
-        TransportMode::parse("native-ws"),
-        Some(TransportMode::NativeWs)
-    );
+    assert_eq!(TransportMode::parse("native_ws"), Some(TransportMode::NativeWs));
+    assert_eq!(TransportMode::parse("native-ws"), Some(TransportMode::NativeWs));
     assert_eq!(TransportMode::parse("grpc"), None);
 }
 
@@ -222,10 +182,7 @@ fn retry_backoff_is_exponential_jittered_and_capped() {
     };
 
     // 无抖动时严格 2 倍增长并在 max_backoff 处截断。
-    let plain = RetryPolicy {
-        jitter_ratio: 0.0,
-        ..policy
-    };
+    let plain = RetryPolicy { jitter_ratio: 0.0, ..policy };
     assert_eq!(plain.compute_backoff(0, 0.5), Duration::from_millis(100));
     assert_eq!(plain.exponential_backoff(1), Duration::from_millis(200));
     assert_eq!(plain.exponential_backoff(2), Duration::from_millis(400));
@@ -246,12 +203,8 @@ fn retry_backoff_is_exponential_jittered_and_capped() {
         assert!(policy.backoff_for_attempt(attempt) <= policy.max_backoff);
     }
 
-    assert!(RetryPolicy::is_retryable(&taosx::TaosError::Unavailable(
-        "x".to_owned()
-    )));
-    assert!(!RetryPolicy::is_retryable(&taosx::TaosError::Invalid(
-        "x".to_owned()
-    )));
+    assert!(RetryPolicy::is_retryable(&taosx::TaosError::Unavailable("x".to_owned())));
+    assert!(!RetryPolicy::is_retryable(&taosx::TaosError::Invalid("x".to_owned())));
     assert_eq!(RetryPolicy::default().max_attempts, 1);
     assert_eq!(RetryPolicy::for_read().max_attempts, 3);
     assert_eq!(RetryPolicy::for_idempotent_write().max_attempts, 3);

@@ -123,64 +123,31 @@ mod tests {
 
     #[test]
     fn raw_decimal_constructs_and_formats_canonically() {
+        assert_eq!(RawDecimal::new(0, 0).expect("zero").to_canonical_string(), "0");
+        assert_eq!(RawDecimal::new(0, 2).expect("zero scale 2").to_canonical_string(), "0.00");
+        assert_eq!(RawDecimal::new(123_456, 3).expect("positive").to_canonical_string(), "123.456");
+        assert_eq!(RawDecimal::new(-5, 4).expect("neg frac").to_canonical_string(), "-0.0005");
         assert_eq!(
-            RawDecimal::new(0, 0).expect("zero").to_canonical_string(),
-            "0"
-        );
-        assert_eq!(
-            RawDecimal::new(0, 2)
-                .expect("zero scale 2")
-                .to_canonical_string(),
-            "0.00"
-        );
-        assert_eq!(
-            RawDecimal::new(123_456, 3)
-                .expect("positive")
-                .to_canonical_string(),
-            "123.456"
-        );
-        assert_eq!(
-            RawDecimal::new(-5, 4)
-                .expect("neg frac")
-                .to_canonical_string(),
-            "-0.0005"
-        );
-        assert_eq!(
-            RawDecimal::new(1, 18)
-                .expect("max scale 18")
-                .to_canonical_string(),
+            RawDecimal::new(1, 18).expect("max scale 18").to_canonical_string(),
             "0.000000000000000001"
         );
         assert_eq!(
-            RawDecimal::new(i128::MIN, 0)
-                .expect("i128 min")
-                .to_canonical_string(),
+            RawDecimal::new(i128::MIN, 0).expect("i128 min").to_canonical_string(),
             "-170141183460469231731687303715884105728"
         );
         assert_eq!(
-            RawDecimal::new(i128::MIN, 18)
-                .expect("i128 min scale 18")
-                .to_canonical_string(),
+            RawDecimal::new(i128::MIN, 18).expect("i128 min scale 18").to_canonical_string(),
             "-170141183460469231731.687303715884105728"
         );
-        assert_eq!(
-            RawDecimal::new(4_250, 2).expect("display").to_string(),
-            "42.50"
-        );
+        assert_eq!(RawDecimal::new(4_250, 2).expect("display").to_string(), "42.50");
     }
 
     #[test]
     fn raw_decimal_rejects_scale_over_18() {
         for bad_scale in [19u8, 20, 38, u8::MAX] {
             let err = RawDecimal::new(123, bad_scale).expect_err("scale > 18 必须拒绝");
-            assert!(
-                matches!(err, TaosError::Invalid(_)),
-                "scale={bad_scale}: {err:?}"
-            );
-            let manual = RawDecimal {
-                mantissa: 123,
-                scale: bad_scale,
-            };
+            assert!(matches!(err, TaosError::Invalid(_)), "scale={bad_scale}: {err:?}");
+            let manual = RawDecimal { mantissa: 123, scale: bad_scale };
             assert!(matches!(manual.validate(), Err(TaosError::Invalid(_))));
         }
     }
@@ -188,10 +155,7 @@ mod tests {
     #[test]
     fn format_i64_safe_json_str_preserves_full_64bit_precision() {
         assert_eq!(format_i64_safe_json_str(0), "0");
-        assert_eq!(
-            format_i64_safe_json_str(9_007_199_254_740_993),
-            "9007199254740993"
-        );
+        assert_eq!(format_i64_safe_json_str(9_007_199_254_740_993), "9007199254740993");
         assert_eq!(format_i64_safe_json_str(i64::MAX), "9223372036854775807");
         assert_eq!(format_i64_safe_json_str(i64::MIN), "-9223372036854775808");
     }

@@ -127,10 +127,7 @@ fn timestamp_alignment_and_saturation() {
 /// 边界：硬上限取等放行、越界拒绝；分块行数为 0 一律拒绝。
 #[test]
 fn hard_limit_boundaries() {
-    let at_limit = TaosConfig {
-        close_timeout: HARD_MAX_CLOSE_TIMEOUT,
-        ..TaosConfig::default()
-    };
+    let at_limit = TaosConfig { close_timeout: HARD_MAX_CLOSE_TIMEOUT, ..TaosConfig::default() };
     at_limit.validate().expect("close_timeout 取等应放行");
 
     let over = TaosConfig {
@@ -149,48 +146,31 @@ fn hard_limit_boundaries() {
     assert!(matches!(error, TaosError::Invalid(_)), "{error:?}");
 
     // 离线背压池在越界配置下同样 fail-closed。
-    let error = TaosPool::new(TaosConfig {
-        max_in_flight: 0,
-        ..TaosConfig::default()
-    })
-    .expect_err("max_in_flight = 0 必须拒绝");
+    let error = TaosPool::new(TaosConfig { max_in_flight: 0, ..TaosConfig::default() })
+        .expect_err("max_in_flight = 0 必须拒绝");
     assert!(matches!(error, TaosError::Config(_)), "{error:?}");
 }
 
 /// 边界：库名标识符恰好 192 字节放行、193 字节拒绝（与子表名共用同一限长）。
 #[test]
 fn database_ident_length_boundary() {
-    let at_limit = TaosConfig {
-        database: "d".repeat(192),
-        ..TaosConfig::default()
-    };
+    let at_limit = TaosConfig { database: "d".repeat(192), ..TaosConfig::default() };
     at_limit.validate().expect("192 字节库名应通过白名单");
 
-    let over_limit = TaosConfig {
-        database: "d".repeat(193),
-        ..TaosConfig::default()
-    };
-    let error = over_limit
-        .validate()
-        .expect_err("193 字节库名必须 fail-closed 拒绝");
+    let over_limit = TaosConfig { database: "d".repeat(193), ..TaosConfig::default() };
+    let error = over_limit.validate().expect_err("193 字节库名必须 fail-closed 拒绝");
     assert!(matches!(error, TaosError::Config(_)), "{error:?}");
 
     // 空库名表示「不指定库」，仍应放行（走无库路径的 REST 端点）。
-    TaosConfig {
-        database: String::new(),
-        ..TaosConfig::default()
-    }
-    .validate()
-    .expect("空库名表示未指定，必须放行");
+    TaosConfig { database: String::new(), ..TaosConfig::default() }
+        .validate()
+        .expect("空库名表示未指定，必须放行");
 }
 
 /// 边界：TDengine 错误码分类的极值与非正数输入。
 #[test]
 fn taos_error_code_boundaries() {
-    assert!(
-        TaosError::from_taos_code(896, "繁忙").is_retryable(),
-        "896 为唯一可重试业务码"
-    );
+    assert!(TaosError::from_taos_code(896, "繁忙").is_retryable(), "896 为唯一可重试业务码");
     assert!(TaosError::from_taos_code(0x2603, "表不存在").is_not_found());
     assert!(TaosError::from_taos_code(9826, "表不存在(兼容码)").is_not_found());
     assert!(!TaosError::from_taos_code(0x2603, "表不存在").is_retryable());
@@ -198,26 +178,18 @@ fn taos_error_code_boundaries() {
     // 0 与非正数落在 Backend，且保留原始码（便于诊断，不影响可重试判定）。
     for code in [0, -1, i32::MIN] {
         let error = TaosError::from_taos_code(code, "内部错误");
-        assert!(
-            matches!(error, TaosError::Backend { .. }),
-            "{code}: {error:?}"
-        );
+        assert!(matches!(error, TaosError::Backend { .. }), "{code}: {error:?}");
         assert_eq!(error.taos_code(), Some(code), "{code} 必须保留错误码");
         assert!(!error.is_retryable(), "{code} 不可重试");
     }
 
     // 正数非特例码归入参数错误（不可重试）。
-    assert!(matches!(
-        TaosError::from_taos_code(i32::MAX, "语法错误"),
-        TaosError::Invalid(_)
-    ));
+    assert!(matches!(TaosError::from_taos_code(i32::MAX, "语法错误"), TaosError::Invalid(_)));
 }
 
 /// 本地一次性 HTTP 桩：按给定状态码与正文应答一次。
 async fn spawn_http_mock(status: u16, reason: &'static str, body: &'static str) -> u16 {
-    let listener = TcpListener::bind(("127.0.0.1", 0))
-        .await
-        .expect("绑定临时端口");
+    let listener = TcpListener::bind(("127.0.0.1", 0)).await.expect("绑定临时端口");
     let port = listener.local_addr().expect("读取临时端口").port();
     tokio::spawn(async move {
         if let Ok((mut stream, _)) = listener.accept().await {
@@ -253,15 +225,9 @@ async fn error_messages_never_echo_response_body() {
 
     // (1) 非 2xx：分类由 HTTP 状态决定，正文只作诊断来源，绝不进消息。
     let port = spawn_http_mock(400, "Bad Request", LEAKED).await;
-    let error = offline_pool(port)
-        .exec("SELECT 1")
-        .await
-        .expect_err("非 2xx 必须失败");
+    let error = offline_pool(port).exec("SELECT 1").await.expect_err("非 2xx 必须失败");
     let message = error.to_string();
-    assert!(
-        !message.contains("s3cr3t-from-server"),
-        "错误不得回显响应正文中的凭据: {message}"
-    );
+    assert!(!message.contains("s3cr3t-from-server"), "错误不得回显响应正文中的凭据: {message}");
     assert!(
         !message.contains("secret_col") && !message.contains("SELECT"),
         "错误不得回显响应正文 / SQL 片段: {message}"
@@ -270,20 +236,11 @@ async fn error_messages_never_echo_response_body() {
 
     // (2) 2xx 但正文非法 JSON：解析失败同样不得回显正文。
     let port = spawn_http_mock(200, "OK", "not-json password=s3cr3t-from-server").await;
-    let error = offline_pool(port)
-        .exec("SELECT 1")
-        .await
-        .expect_err("非法 JSON 必须失败");
+    let error = offline_pool(port).exec("SELECT 1").await.expect_err("非法 JSON 必须失败");
     assert!(matches!(error, TaosError::Serialization(_)), "{error:?}");
     let message = error.to_string();
-    assert!(
-        !message.contains("s3cr3t-from-server"),
-        "错误不得回显响应正文中的凭据: {message}"
-    );
-    assert!(
-        !message.contains("not-json"),
-        "错误不得回显响应正文: {message}"
-    );
+    assert!(!message.contains("s3cr3t-from-server"), "错误不得回显响应正文中的凭据: {message}");
+    assert!(!message.contains("not-json"), "错误不得回显响应正文: {message}");
 }
 
 mod batch_read_boundaries {
@@ -302,9 +259,7 @@ mod batch_read_boundaries {
         max_in_flight: usize,
         max_query_rows: usize,
     ) -> (TcpListener, TaosPool) {
-        let listener = TcpListener::bind(("127.0.0.1", 0))
-            .await
-            .expect("绑定临时端口");
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.expect("绑定临时端口");
         let pool = TaosPool::new(TaosConfig {
             port: listener.local_addr().expect("读取临时端口").port(),
             database: String::new(),
@@ -376,11 +331,8 @@ mod batch_read_boundaries {
 
         let first = accept_sql(&listener).await;
         let second = accept_sql(&listener).await;
-        let ((bad, bad_sql), (active, active_sql)) = if first.1.contains("bad_table") {
-            (first, second)
-        } else {
-            (second, first)
-        };
+        let ((bad, bad_sql), (active, active_sql)) =
+            if first.1.contains("bad_table") { (first, second) } else { (second, first) };
         assert_eq!(bad_sql, "DESCRIBE `bad_table`");
         assert_eq!(active_sql, "DESCRIBE `active_table`");
         assert_eq!(pool.stats().in_flight, 2);
@@ -390,25 +342,14 @@ mod batch_read_boundaries {
 
         reply_sql(active, SCHEMA).await;
         reply_sql(bad, r#"{"code":-1,"desc":"injected failure"}"#).await;
-        timeout(IO_DEADLINE, close)
-            .await
-            .expect("关闭超时")
-            .expect("关闭成功");
-        let outcomes = timeout(IO_DEADLINE, batch)
-            .await
-            .expect("批量读超时")
-            .expect("批量读任务正常退出");
+        timeout(IO_DEADLINE, close).await.expect("关闭超时").expect("关闭成功");
+        let outcomes =
+            timeout(IO_DEADLINE, batch).await.expect("批量读超时").expect("批量读任务正常退出");
         assert_eq!(
-            outcomes
-                .iter()
-                .map(|item| item.table.as_str())
-                .collect::<Vec<_>>(),
+            outcomes.iter().map(|item| item.table.as_str()).collect::<Vec<_>>(),
             ["bad_table", "active_table", "queued_table"]
         );
-        assert!(matches!(
-            outcomes[0].result,
-            Err(TaosError::Backend { code: -1, .. })
-        ));
+        assert!(matches!(outcomes[0].result, Err(TaosError::Backend { code: -1, .. })));
         assert!(matches!(outcomes[1].result, Err(TaosError::Closed(_))));
         assert!(matches!(outcomes[2].result, Err(TaosError::Closed(_))));
         assert_eq!(pool.stats().in_flight, 0);
@@ -439,18 +380,13 @@ mod batch_read_boundaries {
             }
         };
         let client = async {
-            let groups = pool
-                .query_stable_series("stable", 0, i64::MAX)
-                .await
-                .expect("三行取等");
+            let groups = pool.query_stable_series("stable", 0, i64::MAX).await.expect("三行取等");
             assert_eq!(groups.len(), 1);
             assert_eq!(groups[0].table, "child");
             assert_eq!(groups[0].points.len(), 3);
             assert_eq!(groups[0].points[2].timestamp_ns, 3_000_000);
-            let error = pool
-                .query_stable_series("stable", 0, i64::MAX)
-                .await
-                .expect_err("四行必须拒绝");
+            let error =
+                pool.query_stable_series("stable", 0, i64::MAX).await.expect_err("四行必须拒绝");
             assert!(
                 matches!(error, TaosError::Unavailable(message) if message.contains("max_query_rows=3"))
             );
@@ -463,10 +399,7 @@ mod batch_read_boundaries {
         let (listener, pool) = listener_and_pool(2, 3).await;
         let batcher = Arc::new(ReadBatcher::new(
             pool.clone(),
-            ReadBatcherConfig {
-                max_requests: 3,
-                flush_interval: Duration::from_secs(60),
-            },
+            ReadBatcherConfig { max_requests: 3, flush_interval: Duration::from_secs(60) },
         ));
         let mut dropped = Box::pin(batcher.query("drop_me", 0, i64::MAX));
         let mut survivor = Box::pin(batcher.query("survivor", 0, i64::MAX));
@@ -485,10 +418,7 @@ mod batch_read_boundaries {
 
         let mut close = std::pin::pin!(batcher.close());
         assert!(poll!(&mut close).is_pending(), "关闭应等待在途刷写");
-        assert!(matches!(
-            batcher.query("too_late", 0, i64::MAX).await,
-            Err(TaosError::Closed(_))
-        ));
+        assert!(matches!(batcher.query("too_late", 0, i64::MAX).await, Err(TaosError::Closed(_))));
         reply_sql(first.0, SCHEMA).await;
         reply_sql(second.0, SCHEMA).await;
         let (first_stream, first_sql) = accept_sql(&listener).await;
@@ -506,18 +436,12 @@ mod batch_read_boundaries {
             .expect("刷写任务正常退出")
             .expect("刷写成功");
         assert_eq!((report.requests, report.ok, report.failed), (2, 2, 0));
-        let points = timeout(IO_DEADLINE, survivor)
-            .await
-            .expect("同批请求超时")
-            .expect("同批请求成功");
+        let points =
+            timeout(IO_DEADLINE, survivor).await.expect("同批请求超时").expect("同批请求成功");
         assert_eq!(points.len(), 1);
         assert_eq!(points[0].tag_value, "BTC");
         assert_eq!(
-            timeout(IO_DEADLINE, close)
-                .await
-                .expect("关闭超时")
-                .expect("关闭成功")
-                .requests,
+            timeout(IO_DEADLINE, close).await.expect("关闭超时").expect("关闭成功").requests,
             0
         );
         assert_eq!(batcher.totals().await, (2, 0));
@@ -530,10 +454,7 @@ mod batch_read_boundaries {
         let (listener, pool) = listener_and_pool(2, 3).await;
         let batcher = ReadBatcher::new(
             pool.clone(),
-            ReadBatcherConfig {
-                max_requests: 2,
-                flush_interval: Duration::from_secs(60),
-            },
+            ReadBatcherConfig { max_requests: 2, flush_interval: Duration::from_secs(60) },
         );
         let mut survivor = Box::pin(batcher.query("survivor", 0, i64::MAX));
         assert!(poll!(&mut survivor).is_pending());

@@ -59,16 +59,12 @@ where
             if code != 0 {
                 // fetch 出错：服务端已自动释放结果集（03a §1），不得再 free_result。
                 handle.server_released = true;
-                return Err(TaosError::Unavailable(format!(
-                    "ws fetch 被服务端拒绝: code={code}"
-                )));
+                return Err(TaosError::Unavailable(format!("ws fetch 被服务端拒绝: code={code}")));
             }
             let reply: FetchReply = parse_reply(&payload, "fetch")?;
             ensure_req_id(reply.req_id, fetch_req_id, "fetch")?;
             if reply.id != Some(handle.id) {
-                return Err(TaosError::Unavailable(
-                    "ws fetch 响应 id 与结果集句柄不符".to_owned(),
-                ));
+                return Err(TaosError::Unavailable("ws fetch 响应 id 与结果集句柄不符".to_owned()));
             }
             if reply.completed {
                 // 取完：服务端已自动释放，free_result 非必需。
@@ -93,10 +89,7 @@ where
             }
 
             let block_req_id = self.send("fetch_block", handle_args(handle.id)).await?;
-            let in_flight = InFlightBlock {
-                req_id: block_req_id,
-                result_id: handle.id,
-            };
+            let in_flight = InFlightBlock { req_id: block_req_id, result_id: handle.id };
             let frame = match read_frame(&mut *self.socket).await? {
                 Message::Binary(bytes) => bytes,
                 Message::Text(text) => {
@@ -132,11 +125,9 @@ where
 ///
 /// `timing` 只是服务端耗时（纳秒），不参与判定。
 fn route_block_frame<'f>(frame: &'f [u8], in_flight: &InFlightBlock) -> TaosResult<&'f [u8]> {
-    let (header, block) = frame
-        .split_at_checked(BLOCK_FRAME_HEADER_LEN)
-        .ok_or_else(|| {
-            TaosError::Unavailable("ws fetch_block 二进制帧短于 16 字节头".to_owned())
-        })?;
+    let (header, block) = frame.split_at_checked(BLOCK_FRAME_HEADER_LEN).ok_or_else(|| {
+        TaosError::Unavailable("ws fetch_block 二进制帧短于 16 字节头".to_owned())
+    })?;
     let mut id_bytes = [0u8; 8];
     id_bytes.copy_from_slice(&header[8..16]);
     let id = u64::from_le_bytes(id_bytes);

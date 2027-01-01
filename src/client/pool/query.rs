@@ -181,10 +181,7 @@ impl TaosPool {
                 body = %truncate(&text, 256),
                 "非成功 HTTP 响应正文（仅诊断，不入错误消息）"
             );
-            return Err(TaosError::from_http_status(
-                status.as_u16(),
-                "响应正文已省略",
-            ));
+            return Err(TaosError::from_http_status(status.as_u16(), "响应正文已省略"));
         }
 
         let result = parse_taos_json(&text)?;

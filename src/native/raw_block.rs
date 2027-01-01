@@ -78,9 +78,8 @@ pub enum WsValue {
 /// `bytes.len() != 8` 时返回 [`TaosError::Serialization`]；`scale > 18` 时返回
 /// [`TaosError::Invalid`]。
 pub fn decode_decimal64_le(bytes: &[u8], scale: u8) -> TaosResult<RawDecimal> {
-    let raw: [u8; 8] = bytes
-        .try_into()
-        .map_err(|_| malformed("DECIMAL64 载荷长度必须为 8 字节"))?;
+    let raw: [u8; 8] =
+        bytes.try_into().map_err(|_| malformed("DECIMAL64 载荷长度必须为 8 字节"))?;
     RawDecimal::new(i128::from(i64::from_le_bytes(raw)), scale)
 }
 
@@ -95,9 +94,8 @@ pub fn decode_decimal64_le(bytes: &[u8], scale: u8) -> TaosResult<RawDecimal> {
 /// `bytes.len() != 16` 时返回 [`TaosError::Serialization`]；`scale > 18` 时返回
 /// [`TaosError::Invalid`]。
 pub fn decode_decimal128_le(bytes: &[u8], scale: u8) -> TaosResult<RawDecimal> {
-    let raw: [u8; 16] = bytes
-        .try_into()
-        .map_err(|_| malformed("DECIMAL 载荷长度必须为 16 字节"))?;
+    let raw: [u8; 16] =
+        bytes.try_into().map_err(|_| malformed("DECIMAL 载荷长度必须为 16 字节"))?;
     RawDecimal::new(i128::from_le_bytes(raw), scale)
 }
 
@@ -124,17 +122,8 @@ pub(super) struct DecodedBlock {
 
 /// 第一遍校验后单列的切片视图。
 enum ColumnView<'a> {
-    Fixed {
-        kind: u8,
-        width: usize,
-        bitmap: &'a [u8],
-        data: &'a [u8],
-    },
-    Variable {
-        kind: u8,
-        offsets: &'a [u8],
-        data: &'a [u8],
-    },
+    Fixed { kind: u8, width: usize, bitmap: &'a [u8], data: &'a [u8] },
+    Variable { kind: u8, offsets: &'a [u8], data: &'a [u8] },
 }
 
 /// 结构性解码错误（块头 / 边界 / 编码不合法）。
@@ -156,12 +145,8 @@ fn to_usize(value: u32) -> TaosResult<usize> {
 
 /// 从 `cursor` 起切出 `count` 字节并前移游标；越过块长即报错。
 fn take<'a>(block: &'a [u8], cursor: &mut usize, count: usize) -> TaosResult<&'a [u8]> {
-    let end = cursor
-        .checked_add(count)
-        .ok_or_else(|| malformed("偏移溢出"))?;
-    let slice = block
-        .get(*cursor..end)
-        .ok_or_else(|| malformed("列数据越过块长"))?;
+    let end = cursor.checked_add(count).ok_or_else(|| malformed("偏移溢出"))?;
+    let slice = block.get(*cursor..end).ok_or_else(|| malformed("列数据越过块长"))?;
     *cursor = end;
     Ok(slice)
 }
@@ -180,9 +165,7 @@ fn fixed_width(kind: u8) -> TaosResult<Option<usize>> {
         21 => Err(unsupported(kind, "DECIMAL64")),
         18 => Err(unsupported(kind, "BLOB")),
         19 => Err(unsupported(kind, "MEDIUMBLOB")),
-        other => Err(TaosError::Unsupported(format!(
-            "raw block 类型码 {other} 无已确认布局"
-        ))),
+        other => Err(TaosError::Unsupported(format!("raw block 类型码 {other} 无已确认布局"))),
     }
 }
 
@@ -196,9 +179,7 @@ pub(super) fn precision_from_code(code: i64) -> TaosResult<TsPrecision> {
         0 => Ok(TsPrecision::Ms),
         1 => Ok(TsPrecision::Us),
         2 => Ok(TsPrecision::Ns),
-        other => Err(TaosError::Unavailable(format!(
-            "ws query 响应 precision 非法: {other}"
-        ))),
+        other => Err(TaosError::Unavailable(format!("ws query 响应 precision 非法: {other}"))),
     }
 }
 
@@ -222,17 +203,10 @@ pub(super) fn decode_raw_block(
     let col_info = take(
         block,
         &mut cursor,
-        ncols
-            .checked_mul(COL_INFO_LEN)
-            .ok_or_else(|| malformed("列信息长度溢出"))?,
+        ncols.checked_mul(COL_INFO_LEN).ok_or_else(|| malformed("列信息长度溢出"))?,
     )?;
-    let col_len_bytes = take(
-        block,
-        &mut cursor,
-        ncols
-            .checked_mul(4)
-            .ok_or_else(|| malformed("列长表长度溢出"))?,
-    )?;
+    let col_len_bytes =
+        take(block, &mut cursor, ncols.checked_mul(4).ok_or_else(|| malformed("列长表长度溢出"))?)?;
 
     // 第一遍：校验每列边界并记录切片，尚不分配行值。
     let mut views = Vec::with_capacity(ncols);
@@ -251,35 +225,22 @@ pub(super) fn decode_raw_block(
         let col_length = to_usize(col_length)?;
         if let Some(width) = fixed_width(kind)? {
             if col_bytes != width {
-                return Err(malformed(&format!(
-                    "第 {col} 列宽度 {col_bytes} 与类型不符"
-                )));
+                return Err(malformed(&format!("第 {col} 列宽度 {col_bytes} 与类型不符")));
             }
             if nrows.checked_mul(width) != Some(col_length) {
                 return Err(malformed(&format!("第 {col} 列长与 nrows×宽度不符")));
             }
             let bitmap = take(block, &mut cursor, nrows.div_ceil(8))?;
             let data = take(block, &mut cursor, col_length)?;
-            views.push(ColumnView::Fixed {
-                kind,
-                width,
-                bitmap,
-                data,
-            });
+            views.push(ColumnView::Fixed { kind, width, bitmap, data });
         } else {
             let offsets = take(
                 block,
                 &mut cursor,
-                nrows
-                    .checked_mul(4)
-                    .ok_or_else(|| malformed("offsets 长度溢出"))?,
+                nrows.checked_mul(4).ok_or_else(|| malformed("offsets 长度溢出"))?,
             )?;
             let data = take(block, &mut cursor, col_length)?;
-            views.push(ColumnView::Variable {
-                kind,
-                offsets,
-                data,
-            });
+            views.push(ColumnView::Variable { kind, offsets, data });
         }
     }
     // 此处 `cursor <= block.len()` 已由 `take` 保证；剩余尾部字节按上文说明忽略。
@@ -295,24 +256,17 @@ fn read_block_header(block: &[u8], expected_cols: usize) -> TaosResult<usize> {
     }
     let version = read_u32(block, 0)?;
     if version != EXPECTED_VERSION {
-        return Err(malformed(&format!(
-            "version={version} 与实测值 {EXPECTED_VERSION} 不符"
-        )));
+        return Err(malformed(&format!("version={version} 与实测值 {EXPECTED_VERSION} 不符")));
     }
     let length = to_usize(read_u32(block, 4)?)?;
     if length != block.len() {
-        return Err(malformed(&format!(
-            "length 字段 {length} 与实际块长 {} 不符",
-            block.len()
-        )));
+        return Err(malformed(&format!("length 字段 {length} 与实际块长 {} 不符", block.len())));
     }
     let nrows = to_usize(read_u32(block, 8)?)?;
     let ncols = to_usize(read_u32(block, 12)?)?;
     let flag = read_u32(block, 16)?;
     if flag != EXPECTED_FLAG {
-        return Err(malformed(&format!(
-            "flag=0x{flag:08x} 与实测值 0x{EXPECTED_FLAG:08x} 不符"
-        )));
+        return Err(malformed(&format!("flag=0x{flag:08x} 与实测值 0x{EXPECTED_FLAG:08x} 不符")));
     }
     if ncols == 0 || ncols != expected_cols {
         return Err(malformed("ncols 与 query fields_types 列数不符"));
@@ -333,12 +287,7 @@ fn materialize_rows(
     for view in views {
         for (row, values) in rows.iter_mut().enumerate() {
             let value = match view {
-                ColumnView::Fixed {
-                    kind,
-                    width,
-                    bitmap,
-                    data,
-                } => {
+                ColumnView::Fixed { kind, width, bitmap, data } => {
                     // null 位图字节内 MSB 优先：第 row 行对应 bit 7-(row%8)。
                     if bitmap[row / 8] & (0x80 >> (row % 8)) != 0 {
                         WsValue::Null
@@ -347,11 +296,7 @@ fn materialize_rows(
                         fixed_value(*kind, &data[start..start + width], precision)?
                     }
                 }
-                ColumnView::Variable {
-                    kind,
-                    offsets,
-                    data,
-                } => {
+                ColumnView::Variable { kind, offsets, data } => {
                     let at = row * 4;
                     let mut buf = [0u8; 4];
                     buf.copy_from_slice(&offsets[at..at + 4]);
@@ -377,21 +322,14 @@ fn fixed_value(kind: u8, bytes: &[u8], precision: TsPrecision) -> TaosResult<WsV
         },
         2 => WsValue::Int(i64::from(i8::from_le_bytes([buf[0]]))),
         3 => WsValue::Int(i64::from(i16::from_le_bytes([buf[0], buf[1]]))),
-        4 => WsValue::Int(i64::from(i32::from_le_bytes([
-            buf[0], buf[1], buf[2], buf[3],
-        ]))),
+        4 => WsValue::Int(i64::from(i32::from_le_bytes([buf[0], buf[1], buf[2], buf[3]]))),
         5 => WsValue::Int(i64::from_le_bytes(buf)),
         6 => WsValue::Float(f32::from_le_bytes([buf[0], buf[1], buf[2], buf[3]])),
         7 => WsValue::Double(f64::from_le_bytes(buf)),
-        9 => WsValue::Timestamp {
-            value: i64::from_le_bytes(buf),
-            precision,
-        },
+        9 => WsValue::Timestamp { value: i64::from_le_bytes(buf), precision },
         11 => WsValue::UInt(u64::from(buf[0])),
         12 => WsValue::UInt(u64::from(u16::from_le_bytes([buf[0], buf[1]]))),
-        13 => WsValue::UInt(u64::from(u32::from_le_bytes([
-            buf[0], buf[1], buf[2], buf[3],
-        ]))),
+        13 => WsValue::UInt(u64::from(u32::from_le_bytes([buf[0], buf[1], buf[2], buf[3]]))),
         14 => WsValue::UInt(u64::from_le_bytes(buf)),
         other => return Err(unsupported(other, "该定长类型")),
     };
@@ -409,19 +347,11 @@ fn variable_value(
         return Ok(WsValue::Null);
     }
     let start = usize::try_from(offset).map_err(|_| malformed("变长 offset 小于 -1"))?;
-    let len_end = start
-        .checked_add(2)
-        .ok_or_else(|| malformed("变长 offset 溢出"))?;
-    let prefix = data
-        .get(start..len_end)
-        .ok_or_else(|| malformed("变长 offset 越过列数据段"))?;
+    let len_end = start.checked_add(2).ok_or_else(|| malformed("变长 offset 溢出"))?;
+    let prefix = data.get(start..len_end).ok_or_else(|| malformed("变长 offset 越过列数据段"))?;
     let len = usize::from(u16::from_le_bytes([prefix[0], prefix[1]]));
-    let end = len_end
-        .checked_add(len)
-        .ok_or_else(|| malformed("变长值长度溢出"))?;
-    let bytes = data
-        .get(len_end..end)
-        .ok_or_else(|| malformed("变长值越过列数据段"))?;
+    let end = len_end.checked_add(len).ok_or_else(|| malformed("变长值长度溢出"))?;
+    let bytes = data.get(len_end..end).ok_or_else(|| malformed("变长值越过列数据段"))?;
     *text_budget = text_budget
         .checked_sub(len)
         .ok_or_else(|| malformed("变长值累计物化超过 max_response_bytes"))?;
@@ -458,17 +388,8 @@ mod tests {
 
     /// 合成列：定长（位图 + 定宽数据）或变长（offsets + 数据段）。
     enum Col {
-        Fixed {
-            kind: u8,
-            width: u32,
-            bitmap: Vec<u8>,
-            data: Vec<u8>,
-        },
-        Var {
-            kind: u8,
-            offsets: Vec<i32>,
-            data: Vec<u8>,
-        },
+        Fixed { kind: u8, width: u32, bitmap: Vec<u8>, data: Vec<u8> },
+        Var { kind: u8, offsets: Vec<i32>, data: Vec<u8> },
     }
 
     /// 按 03a §4 布局拼装 V3 块：version=1、flag=0x80000000、length=实际总长。
@@ -478,33 +399,20 @@ mod tests {
         let mut body = Vec::new();
         for col in cols {
             match col {
-                Col::Fixed {
-                    kind,
-                    width,
-                    bitmap,
-                    data,
-                } => {
+                Col::Fixed { kind, width, bitmap, data } => {
                     info.push(*kind);
                     info.extend_from_slice(&width.to_le_bytes());
                     lens.extend_from_slice(
-                        &u32::try_from(data.len())
-                            .expect("列数据长度超 u32")
-                            .to_le_bytes(),
+                        &u32::try_from(data.len()).expect("列数据长度超 u32").to_le_bytes(),
                     );
                     body.extend_from_slice(bitmap);
                     body.extend_from_slice(data);
                 }
-                Col::Var {
-                    kind,
-                    offsets,
-                    data,
-                } => {
+                Col::Var { kind, offsets, data } => {
                     info.push(*kind);
                     info.extend_from_slice(&64u32.to_le_bytes());
                     lens.extend_from_slice(
-                        &u32::try_from(data.len())
-                            .expect("变长列长度超 u32")
-                            .to_le_bytes(),
+                        &u32::try_from(data.len()).expect("变长列长度超 u32").to_le_bytes(),
                     );
                     for offset in offsets {
                         body.extend_from_slice(&offset.to_le_bytes());
@@ -530,18 +438,13 @@ mod tests {
 
     /// 变长值：u16 字节长度前缀 + 内容。
     fn var_value(bytes: &[u8]) -> Vec<u8> {
-        let mut out = u16::try_from(bytes.len())
-            .expect("变长值长度超 u16")
-            .to_le_bytes()
-            .to_vec();
+        let mut out = u16::try_from(bytes.len()).expect("变长值长度超 u16").to_le_bytes().to_vec();
         out.extend_from_slice(bytes);
         out
     }
 
     fn ucs4(text: &str) -> Vec<u8> {
-        text.chars()
-            .flat_map(|ch| u32::from(ch).to_le_bytes())
-            .collect()
+        text.chars().flat_map(|ch| u32::from(ch).to_le_bytes()).collect()
     }
 
     fn decode(block: &[u8], types: &[u8]) -> TaosResult<DecodedBlock> {
@@ -554,10 +457,7 @@ mod tests {
             kind: 4,
             width: 4,
             bitmap,
-            data: values
-                .iter()
-                .flat_map(|value| value.to_le_bytes())
-                .collect(),
+            data: values.iter().flat_map(|value| value.to_le_bytes()).collect(),
         }
     }
 
@@ -635,10 +535,7 @@ mod tests {
             decoded.rows,
             vec![vec![
                 WsValue::Text("3.3.6.0".to_owned()),
-                WsValue::Timestamp {
-                    value: 1_791_777_705_997,
-                    precision: TsPrecision::Ms,
-                },
+                WsValue::Timestamp { value: 1_791_777_705_997, precision: TsPrecision::Ms },
                 WsValue::Int(1),
                 WsValue::Double(1.5),
                 WsValue::Text("a".to_owned()),
@@ -649,10 +546,7 @@ mod tests {
     /// 真实夹具登记 JSON 与解码结果交叉核对（类型、期望行、尾字节）。
     #[test]
     fn real_fixture_matches_registered_json() {
-        let path = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/fixtures/fetch-block-20261012.json"
-        );
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/fetch-block-20261012.json");
         let json: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
         assert_eq!(json["_synthetic"], serde_json::Value::Bool(false));
@@ -672,10 +566,7 @@ mod tests {
         assert_eq!(row[0], WsValue::Text(expected[0].as_str().unwrap().into()));
         assert_eq!(
             row[1],
-            WsValue::Timestamp {
-                value: expected[1].as_i64().unwrap(),
-                precision: TsPrecision::Ms,
-            }
+            WsValue::Timestamp { value: expected[1].as_i64().unwrap(), precision: TsPrecision::Ms }
         );
         assert_eq!(row[2], WsValue::Int(expected[2].as_i64().unwrap()));
         assert_eq!(row[3], WsValue::Double(expected[3].as_f64().unwrap()));
@@ -701,11 +592,7 @@ mod tests {
 
         let decoded = decode(block, &types).expect("真实多行块（含尾字节）必须解码成功");
         assert_eq!(decoded.col_lengths, vec![80, 90, 80, 50]);
-        assert_eq!(
-            decoded.rows.len(),
-            10,
-            "多行夹具须为 10 行，否则本回归无覆盖意义"
-        );
+        assert_eq!(decoded.rows.len(), 10, "多行夹具须为 10 行，否则本回归无覆盖意义");
         assert_rows_match(&decoded, &json, &types);
     }
 
@@ -728,11 +615,7 @@ mod tests {
 
         let decoded = decode(block, &types).expect("真实 NCHAR 块（含尾字节）必须解码成功");
         assert_eq!(decoded.col_lengths, vec![10, 22, 2]);
-        assert_eq!(
-            decoded.rows[0][2],
-            WsValue::Text(String::new()),
-            "空 NCHAR 是空串，不是 NULL"
-        );
+        assert_eq!(decoded.rows[0][2], WsValue::Text(String::new()), "空 NCHAR 是空串，不是 NULL");
         assert_rows_match(&decoded, &json, &types);
     }
 
@@ -750,11 +633,7 @@ mod tests {
         let values: Vec<i32> = (0..9).collect();
         let block = build_block(9, &[int_col(&values, vec![0x80, 0x80])], &[]);
         let decoded = decode(&block, &[4]).unwrap();
-        let column: Vec<WsValue> = decoded
-            .rows
-            .into_iter()
-            .map(|mut row| row.remove(0))
-            .collect();
+        let column: Vec<WsValue> = decoded.rows.into_iter().map(|mut row| row.remove(0)).collect();
         assert_eq!(column[0], WsValue::Null);
         assert_eq!(column[1], WsValue::Int(1));
         assert_eq!(column[7], WsValue::Int(7));
@@ -768,11 +647,7 @@ mod tests {
         data.extend(var_value(b"xyz"));
         let block = build_block(
             3,
-            &[Col::Var {
-                kind: 8,
-                offsets: vec![0, -1, 0],
-                data: data.clone(),
-            }],
+            &[Col::Var { kind: 8, offsets: vec![0, -1, 0], data: data.clone() }],
             &[],
         );
         let decoded = decode(&block, &[8]).unwrap();
@@ -784,19 +659,8 @@ mod tests {
                 vec![WsValue::Text("ab".into())],
             ]
         );
-        let negative = build_block(
-            1,
-            &[Col::Var {
-                kind: 8,
-                offsets: vec![-2],
-                data,
-            }],
-            &[],
-        );
-        assert!(matches!(
-            decode(&negative, &[8]),
-            Err(TaosError::Serialization(_))
-        ));
+        let negative = build_block(1, &[Col::Var { kind: 8, offsets: vec![-2], data }], &[]);
+        assert!(matches!(decode(&negative, &[8]), Err(TaosError::Serialization(_))));
     }
 
     /// NCHAR 内容为 UCS-4（每字符 4 字节），u16 前缀为字节长度。
@@ -804,11 +668,7 @@ mod tests {
     fn nchar_is_ucs4() {
         let block = build_block(
             1,
-            &[Col::Var {
-                kind: 10,
-                offsets: vec![0],
-                data: var_value(&ucs4("中a😀")),
-            }],
+            &[Col::Var { kind: 10, offsets: vec![0], data: var_value(&ucs4("中a😀")) }],
             &[],
         );
         let decoded = decode(&block, &[10]).unwrap();
@@ -816,30 +676,16 @@ mod tests {
 
         let bad_len = build_block(
             1,
-            &[Col::Var {
-                kind: 10,
-                offsets: vec![0],
-                data: var_value(&[0x41, 0, 0]),
-            }],
+            &[Col::Var { kind: 10, offsets: vec![0], data: var_value(&[0x41, 0, 0]) }],
             &[],
         );
-        assert!(matches!(
-            decode(&bad_len, &[10]),
-            Err(TaosError::Serialization(_))
-        ));
+        assert!(matches!(decode(&bad_len, &[10]), Err(TaosError::Serialization(_))));
         let bad_scalar = build_block(
             1,
-            &[Col::Var {
-                kind: 10,
-                offsets: vec![0],
-                data: var_value(&0xD800u32.to_le_bytes()),
-            }],
+            &[Col::Var { kind: 10, offsets: vec![0], data: var_value(&0xD800u32.to_le_bytes()) }],
             &[],
         );
-        assert!(matches!(
-            decode(&bad_scalar, &[10]),
-            Err(TaosError::Serialization(_))
-        ));
+        assert!(matches!(decode(&bad_scalar, &[10]), Err(TaosError::Serialization(_))));
     }
 
     /// TIMESTAMP 原值按结果集 precision 0/1/2 标注，不做换算。
@@ -848,39 +694,19 @@ mod tests {
         let raw: i64 = 1_791_777_705_997_123;
         let block = build_block(
             1,
-            &[Col::Fixed {
-                kind: 9,
-                width: 8,
-                bitmap: vec![0],
-                data: raw.to_le_bytes().to_vec(),
-            }],
+            &[Col::Fixed { kind: 9, width: 8, bitmap: vec![0], data: raw.to_le_bytes().to_vec() }],
             &[],
         );
-        for (code, precision) in [
-            (0, TsPrecision::Ms),
-            (1, TsPrecision::Us),
-            (2, TsPrecision::Ns),
-        ] {
+        for (code, precision) in [(0, TsPrecision::Ms), (1, TsPrecision::Us), (2, TsPrecision::Ns)]
+        {
             let parsed = precision_from_code(code).unwrap();
             assert_eq!(parsed, precision);
             let mut budget = usize::MAX;
             let decoded = decode_raw_block(&block, &[9], parsed, &mut budget).unwrap();
-            assert_eq!(
-                decoded.rows,
-                vec![vec![WsValue::Timestamp {
-                    value: raw,
-                    precision,
-                }]]
-            );
+            assert_eq!(decoded.rows, vec![vec![WsValue::Timestamp { value: raw, precision }]]);
         }
-        assert!(matches!(
-            precision_from_code(3),
-            Err(TaosError::Unavailable(_))
-        ));
-        assert!(matches!(
-            precision_from_code(-1),
-            Err(TaosError::Unavailable(_))
-        ));
+        assert!(matches!(precision_from_code(3), Err(TaosError::Unavailable(_))));
+        assert!(matches!(precision_from_code(-1), Err(TaosError::Unavailable(_))));
     }
 
     /// 全部已支持定长 / 字节类型的取值。
@@ -892,11 +718,8 @@ mod tests {
             bitmap: vec![0],
             data: bytes,
         };
-        let var = |kind: u8, bytes: &[u8]| Col::Var {
-            kind,
-            offsets: vec![0],
-            data: var_value(bytes),
-        };
+        let var =
+            |kind: u8, bytes: &[u8]| Col::Var { kind, offsets: vec![0], data: var_value(bytes) };
         let cols = [
             fixed(1, vec![1]),
             fixed(2, (-2i8).to_le_bytes().to_vec()),
@@ -939,31 +762,16 @@ mod tests {
     fn invalid_bool_and_utf8_fail_closed() {
         let bool_block = build_block(
             1,
-            &[Col::Fixed {
-                kind: 1,
-                width: 1,
-                bitmap: vec![0],
-                data: vec![2],
-            }],
+            &[Col::Fixed { kind: 1, width: 1, bitmap: vec![0], data: vec![2] }],
             &[],
         );
-        assert!(matches!(
-            decode(&bool_block, &[1]),
-            Err(TaosError::Serialization(_))
-        ));
+        assert!(matches!(decode(&bool_block, &[1]), Err(TaosError::Serialization(_))));
         let utf8_block = build_block(
             1,
-            &[Col::Var {
-                kind: 8,
-                offsets: vec![0],
-                data: var_value(&[0xff, 0xfe]),
-            }],
+            &[Col::Var { kind: 8, offsets: vec![0], data: var_value(&[0xff, 0xfe]) }],
             &[],
         );
-        assert!(matches!(
-            decode(&utf8_block, &[8]),
-            Err(TaosError::Serialization(_))
-        ));
+        assert!(matches!(decode(&utf8_block, &[8]), Err(TaosError::Serialization(_))));
     }
 
     /// version / flag 只接受实测值，不符明确报错。
@@ -993,24 +801,14 @@ mod tests {
         assert!(error.to_string().contains("length"), "{error}");
         let error = decode(&block[..block.len() - 1], &[4]).unwrap_err();
         assert!(error.to_string().contains("length"), "{error}");
-        assert!(matches!(
-            decode(&block[..20], &[4]),
-            Err(TaosError::Serialization(_))
-        ));
+        assert!(matches!(decode(&block[..20], &[4]), Err(TaosError::Serialization(_))));
     }
 
     /// 列长声明越过块长 → 列越界报错；变长前缀越界、定长列长与 nrows×宽度不符也报错。
     #[test]
     fn column_bounds_are_enforced() {
-        let block = build_block(
-            1,
-            &[Col::Var {
-                kind: 8,
-                offsets: vec![0],
-                data: var_value(b"abc"),
-            }],
-            &[],
-        );
+        let block =
+            build_block(1, &[Col::Var { kind: 8, offsets: vec![0], data: var_value(b"abc") }], &[]);
         // 列长表位于 28 + 5×1 起；把唯一一列列长改大到越过块长。
         let col_len_at = HEADER_LEN + COL_INFO_LEN;
         let mut overflow = block.clone();
@@ -1033,14 +831,8 @@ mod tests {
     #[test]
     fn column_type_and_count_must_match_query() {
         let block = build_block(1, &[int_col(&[1], vec![0])], &[]);
-        assert!(matches!(
-            decode(&block, &[5]),
-            Err(TaosError::Serialization(_))
-        ));
-        assert!(matches!(
-            decode(&block, &[4, 4]),
-            Err(TaosError::Serialization(_))
-        ));
+        assert!(matches!(decode(&block, &[5]), Err(TaosError::Serialization(_))));
+        assert!(matches!(decode(&block, &[4, 4]), Err(TaosError::Serialization(_))));
     }
 
     /// DECIMAL / DECIMAL64 / BLOB / MEDIUMBLOB 以及未定义布局的类型码明确返回不支持。
@@ -1049,19 +841,11 @@ mod tests {
         for kind in [17u8, 21, 18, 19, 0, 22] {
             let block = build_block(
                 1,
-                &[Col::Fixed {
-                    kind,
-                    width: 8,
-                    bitmap: vec![0],
-                    data: vec![0; 8],
-                }],
+                &[Col::Fixed { kind, width: 8, bitmap: vec![0], data: vec![0; 8] }],
                 &[],
             );
             let error = decode(&block, &[kind]).unwrap_err();
-            assert!(
-                matches!(error, TaosError::Unsupported(_)),
-                "类型码 {kind}: {error:?}"
-            );
+            assert!(matches!(error, TaosError::Unsupported(_)), "类型码 {kind}: {error:?}");
         }
     }
 
@@ -1070,11 +854,7 @@ mod tests {
     fn text_budget_is_charged_per_reference() {
         let block = build_block(
             3,
-            &[Col::Var {
-                kind: 8,
-                offsets: vec![0, 0, 0],
-                data: var_value(b"abcd"),
-            }],
+            &[Col::Var { kind: 8, offsets: vec![0, 0, 0], data: var_value(b"abcd") }],
             &[],
         );
         let mut budget = 8;
@@ -1096,18 +876,9 @@ mod tests {
         assert_eq!(dec128.mantissa, i128::MIN);
         assert_eq!(dec128.scale, 18);
 
-        assert!(matches!(
-            decode_decimal64_le(&[0u8; 7], 2),
-            Err(TaosError::Serialization(_))
-        ));
-        assert!(matches!(
-            decode_decimal128_le(&[0u8; 8], 2),
-            Err(TaosError::Serialization(_))
-        ));
-        assert!(matches!(
-            decode_decimal64_le(&0i64.to_le_bytes(), 19),
-            Err(TaosError::Invalid(_))
-        ));
+        assert!(matches!(decode_decimal64_le(&[0u8; 7], 2), Err(TaosError::Serialization(_))));
+        assert!(matches!(decode_decimal128_le(&[0u8; 8], 2), Err(TaosError::Serialization(_))));
+        assert!(matches!(decode_decimal64_le(&0i64.to_le_bytes(), 19), Err(TaosError::Invalid(_))));
         assert!(matches!(
             decode_decimal128_le(&0i128.to_le_bytes(), 19),
             Err(TaosError::Invalid(_))

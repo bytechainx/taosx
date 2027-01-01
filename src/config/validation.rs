@@ -72,18 +72,14 @@ impl TaosConfig {
             return Err(TaosError::Config("user 不能为空".to_owned()));
         }
         if self.tls_ca_file.is_some() && !self.tls {
-            return Err(TaosError::Config(
-                "配置 tls_ca_file 时必须启用 tls".to_owned(),
-            ));
+            return Err(TaosError::Config("配置 tls_ca_file 时必须启用 tls".to_owned()));
         }
         if !host_is_loopback(&self.host) {
             if !self.tls {
                 return Err(TaosError::Config("远程 TDengine 必须使用 TLS".to_owned()));
             }
             if self.password.trim().is_empty() {
-                return Err(TaosError::Config(
-                    "远程 TDengine 必须配置认证密码".to_owned(),
-                ));
+                return Err(TaosError::Config("远程 TDengine 必须配置认证密码".to_owned()));
             }
         }
         // 结构化解析最终端点：拒绝无法构成合法 URL 的 host/port 组合。

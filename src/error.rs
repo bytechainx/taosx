@@ -62,10 +62,7 @@ impl TaosError {
     /// 构造无错误码的远端业务错误。
     #[must_use]
     pub fn backend(message: impl Into<String>) -> Self {
-        Self::Backend {
-            code: 0,
-            message: message.into(),
-        }
+        Self::Backend { code: 0, message: message.into() }
     }
 
     /// 由 `TDengine` 数字错误码构造错误（保留源码的语义分类）。
@@ -124,10 +121,7 @@ impl TaosError {
     /// 供查询路径把「首次查询尚无表」与真正的故障区分开。
     #[must_use]
     pub fn is_not_found(&self) -> bool {
-        matches!(
-            self.taos_code(),
-            Some(TDCODE_TABLE_NOT_EXIST | TDCODE_TABLE_NOT_EXIST_LEGACY)
-        )
+        matches!(self.taos_code(), Some(TDCODE_TABLE_NOT_EXIST | TDCODE_TABLE_NOT_EXIST_LEGACY))
     }
 
     /// 是否属于可以安全重试的瞬时错误。
@@ -192,40 +186,19 @@ mod tests {
         assert_eq!(not_exist.taos_code(), Some(TDCODE_TABLE_NOT_EXIST));
         assert!(TaosError::from_taos_code(TDCODE_TABLE_NOT_EXIST_LEGACY, "").is_not_found());
 
-        assert!(matches!(
-            TaosError::from_taos_code(42, "语法错误"),
-            TaosError::Invalid(_)
-        ));
-        assert!(matches!(
-            TaosError::from_taos_code(-1, "内部错误"),
-            TaosError::Backend { .. }
-        ));
-        assert_eq!(
-            TaosError::from_taos_code(-1, "内部错误").taos_code(),
-            Some(-1)
-        );
+        assert!(matches!(TaosError::from_taos_code(42, "语法错误"), TaosError::Invalid(_)));
+        assert!(matches!(TaosError::from_taos_code(-1, "内部错误"), TaosError::Backend { .. }));
+        assert_eq!(TaosError::from_taos_code(-1, "内部错误").taos_code(), Some(-1));
     }
 
     #[test]
     fn http_status_mapping_is_classified() {
-        assert!(matches!(
-            TaosError::from_http_status(408, ""),
-            TaosError::Timeout(_)
-        ));
-        assert!(matches!(
-            TaosError::from_http_status(429, ""),
-            TaosError::Unavailable(_)
-        ));
-        assert!(matches!(
-            TaosError::from_http_status(503, ""),
-            TaosError::Unavailable(_)
-        ));
+        assert!(matches!(TaosError::from_http_status(408, ""), TaosError::Timeout(_)));
+        assert!(matches!(TaosError::from_http_status(429, ""), TaosError::Unavailable(_)));
+        assert!(matches!(TaosError::from_http_status(503, ""), TaosError::Unavailable(_)));
         assert!(TaosError::from_http_status(503, "").is_retryable());
         assert!(!TaosError::from_http_status(401, "").is_retryable());
-        assert!(matches!(
-            TaosError::from_http_status(401, ""),
-            TaosError::Backend { .. }
-        ));
+        assert!(matches!(TaosError::from_http_status(401, ""), TaosError::Backend { .. }));
     }
 
     #[test]
@@ -258,10 +231,7 @@ mod tests {
         let error = TaosError::from_taos_code(-1, "原始").with_message("补充上下文");
         assert!(error.to_string().contains("补充上下文"));
         assert_eq!(error.taos_code(), Some(-1));
-        assert!(matches!(
-            TaosError::Invalid("x".into()).with_message("y"),
-            TaosError::Invalid(_)
-        ));
+        assert!(matches!(TaosError::Invalid("x".into()).with_message("y"), TaosError::Invalid(_)));
     }
 
     #[test]
@@ -275,10 +245,8 @@ mod tests {
     /// P1-2: `with_message` 对 `Io` 变体必须替换错误消息（修复前静默丢弃）。
     #[test]
     fn with_message_replaces_io_message() {
-        let original = TaosError::Io(std::io::Error::new(
-            std::io::ErrorKind::ConnectionRefused,
-            "连接被拒绝",
-        ));
+        let original =
+            TaosError::Io(std::io::Error::new(std::io::ErrorKind::ConnectionRefused, "连接被拒绝"));
         let updated = original.with_message("补充 I/O 上下文");
         let rendered = updated.to_string();
         assert!(

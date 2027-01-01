@@ -256,9 +256,7 @@ impl TaosConfig {
             .as_integer()
             .ok_or_else(|| TaosError::Config("TOML schema_version 必须为整数".to_owned()))?;
         if version != 1 {
-            return Err(TaosError::Config(format!(
-                "TOML schema_version 不支持: {version}"
-            )));
+            return Err(TaosError::Config(format!("TOML schema_version 不支持: {version}")));
         }
 
         if let Some(password) = root.remove("password") {
@@ -402,10 +400,7 @@ mod tests {
 
     #[test]
     fn debug_redacts_password() {
-        let config = TaosConfig {
-            password: "fake-pass-value-42".into(),
-            ..Default::default()
-        };
+        let config = TaosConfig { password: "fake-pass-value-42".into(), ..Default::default() };
         let rendered = format!("{config:?}");
         assert!(rendered.contains("***"));
         assert!(!rendered.contains("fake-pass-value-42"));
@@ -481,60 +476,33 @@ write_max_attempts = 3
     #[test]
     fn hard_limits_fail_closed() {
         let cases = [
-            TaosConfig {
-                max_in_flight: HARD_MAX_IN_FLIGHT + 1,
-                ..Default::default()
-            },
-            TaosConfig {
-                max_in_flight: 0,
-                ..Default::default()
-            },
-            TaosConfig {
-                batch_max_rows: HARD_MAX_BATCH_ROWS + 1,
-                ..Default::default()
-            },
-            TaosConfig {
-                batch_max_bytes: HARD_MAX_BATCH_BYTES + 1,
-                ..Default::default()
-            },
-            TaosConfig {
-                max_response_bytes: HARD_MAX_RESPONSE_BYTES + 1,
-                ..Default::default()
-            },
-            TaosConfig {
-                max_query_rows: HARD_MAX_QUERY_ROWS + 1,
-                ..Default::default()
-            },
+            TaosConfig { max_in_flight: HARD_MAX_IN_FLIGHT + 1, ..Default::default() },
+            TaosConfig { max_in_flight: 0, ..Default::default() },
+            TaosConfig { batch_max_rows: HARD_MAX_BATCH_ROWS + 1, ..Default::default() },
+            TaosConfig { batch_max_bytes: HARD_MAX_BATCH_BYTES + 1, ..Default::default() },
+            TaosConfig { max_response_bytes: HARD_MAX_RESPONSE_BYTES + 1, ..Default::default() },
+            TaosConfig { max_query_rows: HARD_MAX_QUERY_ROWS + 1, ..Default::default() },
             TaosConfig {
                 close_timeout: HARD_MAX_CLOSE_TIMEOUT + Duration::from_millis(1),
                 ..Default::default()
             },
         ];
         for config in cases {
-            let error = config
-                .validate()
-                .expect_err(&format!("{config:?} 必须被拒绝"));
+            let error = config.validate().expect_err(&format!("{config:?} 必须被拒绝"));
             assert!(matches!(error, TaosError::Config(_)), "{error:?}");
         }
     }
 
     #[test]
     fn remote_plaintext_and_auth_fail_closed() {
-        let plaintext = TaosConfig {
-            host: "td.example".into(),
-            ..Default::default()
-        };
+        let plaintext = TaosConfig { host: "td.example".into(), ..Default::default() };
         let error = plaintext.validate().expect_err("远程明文必须拒绝");
         assert!(
             matches!(error, TaosError::Config(_)) && error.to_string().contains("TLS"),
             "{error:?}"
         );
 
-        let no_password = TaosConfig {
-            host: "td.example".into(),
-            tls: true,
-            ..Default::default()
-        };
+        let no_password = TaosConfig { host: "td.example".into(), tls: true, ..Default::default() };
         let error = no_password.validate().expect_err("远程无密码必须拒绝");
         assert!(
             matches!(error, TaosError::Config(_)) && error.to_string().contains("认证密码"),
@@ -552,25 +520,12 @@ write_max_attempts = 3
 
     #[test]
     fn host_classification_and_ipv6_are_strict() {
-        for bad in [
-            "localhost.evil",
-            "127.0.0.1.evil",
-            "user@localhost",
-            "http://localhost",
-        ] {
-            let config = TaosConfig {
-                host: bad.into(),
-                ..Default::default()
-            };
-            let error = config
-                .validate()
-                .expect_err(&format!("坏主机 {bad} 必须被拒绝"));
+        for bad in ["localhost.evil", "127.0.0.1.evil", "user@localhost", "http://localhost"] {
+            let config = TaosConfig { host: bad.into(), ..Default::default() };
+            let error = config.validate().expect_err(&format!("坏主机 {bad} 必须被拒绝"));
             assert!(matches!(error, TaosError::Config(_)), "{error:?}");
         }
-        let ipv6 = TaosConfig {
-            host: "::1".into(),
-            ..Default::default()
-        };
+        let ipv6 = TaosConfig { host: "::1".into(), ..Default::default() };
         ipv6.validate().expect("IPv6 环回必须通过");
         assert_eq!(ipv6.rest_sql_url(), "http://[::1]:6041/rest/sql");
     }
@@ -583,10 +538,7 @@ write_max_attempts = 3
             ..Default::default()
         };
         assert_eq!(config.endpoint_hosts(), vec!["a", "b", "c"]);
-        assert_eq!(
-            config.rest_sql_url_for("db.example"),
-            "http://db.example:6041/rest/sql"
-        );
+        assert_eq!(config.rest_sql_url_for("db.example"), "http://db.example:6041/rest/sql");
         assert!(config.rest_sql_db_url().ends_with("/infra_draft"));
     }
 
@@ -615,18 +567,13 @@ write_max_attempts = 3
         assert_eq!(config.write_max_attempts, 1, "0 应被夹到 1");
         assert_eq!(config.hosts, vec!["127.0.0.2".to_owned()]);
 
-        let rebuilt = TaosConfigBuilder::from_config(config)
-            .build()
-            .expect("重新构建");
+        let rebuilt = TaosConfigBuilder::from_config(config).build().expect("重新构建");
         assert_eq!(rebuilt.database, "ticks");
     }
 
     #[test]
     fn builder_rejects_invalid_config() {
-        let error = TaosConfig::builder()
-            .host("")
-            .build()
-            .expect_err("空 host 必须拒绝");
+        let error = TaosConfig::builder().host("").build().expect_err("空 host 必须拒绝");
         assert!(!error.is_retryable(), "配置错误不可重试");
     }
 
@@ -639,10 +586,7 @@ write_max_attempts = 3
         assert_eq!(TsPrecision::parse(" bogus "), None);
         assert_eq!(TsPrecision::Ms.as_str(), "ms");
         assert_eq!(TransportMode::parse("rest"), Some(TransportMode::Rest));
-        assert_eq!(
-            TransportMode::parse("native-ws"),
-            Some(TransportMode::NativeWs)
-        );
+        assert_eq!(TransportMode::parse("native-ws"), Some(TransportMode::NativeWs));
         assert!(TransportMode::parse("bogus").is_none());
     }
 
@@ -652,10 +596,7 @@ write_max_attempts = 3
     /// `native_ws` / `native-ws`），使 `parse(as_str())` 返回 `None`。
     #[test]
     fn transport_parse_accepts_as_str_output() {
-        assert_eq!(
-            TransportMode::parse("nativews"),
-            Some(TransportMode::NativeWs)
-        );
+        assert_eq!(TransportMode::parse("nativews"), Some(TransportMode::NativeWs));
         assert_eq!(
             TransportMode::parse(" NativeWS "),
             Some(TransportMode::NativeWs),
@@ -691,10 +632,7 @@ write_max_attempts = 3
             TaosConfig::from_toml("schema_version = 1\ndatabase = \"from_toml_database\"\n")
                 .expect("TOML 解析");
         std::env::remove_var(ENV_DATABASE);
-        assert_eq!(
-            config.database, "from_toml_database",
-            "from_toml 必须与环境变量隔离"
-        );
+        assert_eq!(config.database, "from_toml_database", "from_toml 必须与环境变量隔离");
     }
 
     #[test]
@@ -708,55 +646,28 @@ write_max_attempts = 3
     /// P1-1: 每条 timeout 校验错误必须包含字段名、实际值与允许范围（修复前合并为模糊消息）。
     #[test]
     fn timeout_validation_errors_include_field_name_and_range() {
-        let zero_timeout = TaosConfig {
-            timeout: Duration::ZERO,
-            ..Default::default()
-        };
+        let zero_timeout = TaosConfig { timeout: Duration::ZERO, ..Default::default() };
         let error = zero_timeout.validate().expect_err("零 timeout 必须拒绝");
         let msg = error.to_string();
-        assert!(
-            msg.contains("timeout"),
-            "错误消息必须包含字段名 'timeout': {msg}"
-        );
+        assert!(msg.contains("timeout"), "错误消息必须包含字段名 'timeout': {msg}");
 
-        let zero_acquire = TaosConfig {
-            acquire_timeout: Duration::ZERO,
-            ..Default::default()
-        };
-        let error = zero_acquire
-            .validate()
-            .expect_err("零 acquire_timeout 必须拒绝");
+        let zero_acquire = TaosConfig { acquire_timeout: Duration::ZERO, ..Default::default() };
+        let error = zero_acquire.validate().expect_err("零 acquire_timeout 必须拒绝");
         let msg = error.to_string();
-        assert!(
-            msg.contains("acquire_timeout"),
-            "错误消息必须包含字段名 'acquire_timeout': {msg}"
-        );
+        assert!(msg.contains("acquire_timeout"), "错误消息必须包含字段名 'acquire_timeout': {msg}");
 
-        let zero_close = TaosConfig {
-            close_timeout: Duration::ZERO,
-            ..Default::default()
-        };
-        let error = zero_close
-            .validate()
-            .expect_err("零 close_timeout 必须拒绝");
+        let zero_close = TaosConfig { close_timeout: Duration::ZERO, ..Default::default() };
+        let error = zero_close.validate().expect_err("零 close_timeout 必须拒绝");
         let msg = error.to_string();
-        assert!(
-            msg.contains("close_timeout"),
-            "错误消息必须包含字段名 'close_timeout': {msg}"
-        );
+        assert!(msg.contains("close_timeout"), "错误消息必须包含字段名 'close_timeout': {msg}");
 
         let over_close = TaosConfig {
             close_timeout: HARD_MAX_CLOSE_TIMEOUT + Duration::from_secs(1),
             ..Default::default()
         };
-        let error = over_close
-            .validate()
-            .expect_err("超限 close_timeout 必须拒绝");
+        let error = over_close.validate().expect_err("超限 close_timeout 必须拒绝");
         let msg = error.to_string();
-        assert!(
-            msg.contains("close_timeout"),
-            "错误消息必须包含字段名 'close_timeout': {msg}"
-        );
+        assert!(msg.contains("close_timeout"), "错误消息必须包含字段名 'close_timeout': {msg}");
         // 错误消息必须引用 HARD_MAX_CLOSE_TIMEOUT 常量值而非硬编码 "30 秒"。
         assert!(
             msg.contains(&HARD_MAX_CLOSE_TIMEOUT.as_secs().to_string()),
@@ -774,10 +685,7 @@ write_max_attempts = 3
         };
         let error = over_timeout.validate().expect_err("超限 timeout 必须拒绝");
         let msg = error.to_string();
-        assert!(
-            msg.contains("timeout 超过上限"),
-            "错误消息必须包含「timeout 超过上限」: {msg}"
-        );
+        assert!(msg.contains("timeout 超过上限"), "错误消息必须包含「timeout 超过上限」: {msg}");
         assert!(
             msg.contains(&format!("{HARD_MAX_TIMEOUT:.0?}")),
             "错误消息必须引用 HARD_MAX_TIMEOUT 实际值: {msg}"
@@ -787,9 +695,7 @@ write_max_attempts = 3
             acquire_timeout: HARD_MAX_TIMEOUT + Duration::from_millis(1),
             ..Default::default()
         };
-        let error = over_acquire
-            .validate()
-            .expect_err("超限 acquire_timeout 必须拒绝");
+        let error = over_acquire.validate().expect_err("超限 acquire_timeout 必须拒绝");
         let msg = error.to_string();
         assert!(
             msg.contains("acquire_timeout 超过上限"),
@@ -817,9 +723,7 @@ write_max_attempts = 3
             write_max_attempts: HARD_MAX_WRITE_MAX_ATTEMPTS + 1,
             ..Default::default()
         };
-        let error = config
-            .validate()
-            .expect_err("超限 write_max_attempts 必须拒绝");
+        let error = config.validate().expect_err("超限 write_max_attempts 必须拒绝");
         let msg = error.to_string();
         assert!(
             msg.contains("write_max_attempts"),
@@ -831,10 +735,8 @@ write_max_attempts = 3
         );
 
         // 恰好等于上限必须放行（边界不误伤）。
-        let at_limit = TaosConfig {
-            write_max_attempts: HARD_MAX_WRITE_MAX_ATTEMPTS,
-            ..Default::default()
-        };
+        let at_limit =
+            TaosConfig { write_max_attempts: HARD_MAX_WRITE_MAX_ATTEMPTS, ..Default::default() };
         at_limit.validate().expect("等于上限必须通过");
     }
 
@@ -845,24 +747,15 @@ write_max_attempts = 3
         let error = TaosConfig::from_toml("schema_version = 1\npassword = 12345\n")
             .expect_err("整数类型 password 必须拒绝");
         let msg = error.to_string();
-        assert!(
-            msg.contains("字符串"),
-            "错误消息必须揭示类型问题（含「字符串」）: {msg}"
-        );
-        assert!(
-            msg.contains("password"),
-            "错误消息必须包含字段名 'password': {msg}"
-        );
+        assert!(msg.contains("字符串"), "错误消息必须揭示类型问题（含「字符串」）: {msg}");
+        assert!(msg.contains("password"), "错误消息必须包含字段名 'password': {msg}");
         assert!(!msg.contains("12345"), "错误消息不得泄漏取值内容: {msg}");
 
         // 布尔类型同样按类型问题拒绝。
         let error = TaosConfig::from_toml("schema_version = 1\npassword = true\n")
             .expect_err("布尔类型 password 必须拒绝");
         let msg = error.to_string();
-        assert!(
-            msg.contains("字符串"),
-            "错误消息必须揭示类型问题（含「字符串」）: {msg}"
-        );
+        assert!(msg.contains("字符串"), "错误消息必须揭示类型问题（含「字符串」）: {msg}");
         assert!(!msg.contains("true"), "错误消息不得泄漏取值内容: {msg}");
 
         // 空字符串 password 仍然放行（既有语义不变）。

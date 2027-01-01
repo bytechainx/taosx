@@ -73,12 +73,7 @@ mod tests {
 
     #[test]
     fn constructor_accepts_owned_and_borrowed() {
-        let owned = TaosPoint::new(
-            String::from("A"),
-            1,
-            String::from("0.1"),
-            String::from("0.2"),
-        );
+        let owned = TaosPoint::new(String::from("A"), 1, String::from("0.1"), String::from("0.2"));
         let borrowed = TaosPoint::new("A", 1, "0.1", "0.2");
         assert_eq!(owned, borrowed);
     }

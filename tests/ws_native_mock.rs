@@ -115,16 +115,12 @@ async fn ws_text_frame_returns_body() {
             ]
             .into(),
         )],
-        vec![Message::Text(
-            r#"{"code":0,"action":"fetch","id":1,"completed":true}"#.into(),
-        )],
+        vec![Message::Text(r#"{"code":0,"action":"fetch","id":1,"completed":true}"#.into())],
     ])
     .await;
     let config = ws_config(port);
 
-    let body = exec_sql_ws(&config, "SELECT SERVER_VERSION()")
-        .await
-        .expect("Text 帧必须返回成功");
+    let body = exec_sql_ws(&config, "SELECT SERVER_VERSION()").await.expect("Text 帧必须返回成功");
 
     let actual: serde_json::Value = serde_json::from_str(&body).expect("完整输出为 JSON");
     let expected: serde_json::Value = serde_json::from_str(query_text).expect("合成元数据为 JSON");
@@ -161,16 +157,13 @@ async fn ws_binary_frame_returns_decoded_body() {
             ]
             .into(),
         )],
-        vec![Message::Text(
-            r#"{"code":0,"action":"fetch","id":1,"completed":true}"#.into(),
-        )],
+        vec![Message::Text(r#"{"code":0,"action":"fetch","id":1,"completed":true}"#.into())],
     ])
     .await;
     let config = ws_config(port);
 
-    let body = exec_sql_ws(&config, "SELECT SERVER_VERSION()")
-        .await
-        .expect("Binary 帧必须返回成功");
+    let body =
+        exec_sql_ws(&config, "SELECT SERVER_VERSION()").await.expect("Binary 帧必须返回成功");
 
     let actual: serde_json::Value = serde_json::from_str(&body).expect("完整输出为 JSON");
     let expected: serde_json::Value = serde_json::from_str(query_text).expect("合成元数据为 JSON");
@@ -209,9 +202,7 @@ async fn ws_conn_binary_invalid_utf8_fails_closed() {
             ]
             .into(),
         )],
-        vec![Message::Text(
-            r#"{"code":0,"action":"fetch","id":1,"completed":true}"#.into(),
-        )],
+        vec![Message::Text(r#"{"code":0,"action":"fetch","id":1,"completed":true}"#.into())],
     ])
     .await;
     let config = ws_config(port);
@@ -222,10 +213,7 @@ async fn ws_conn_binary_invalid_utf8_fails_closed() {
 
     assert!(matches!(error, TaosError::Unavailable(_)));
     let rendered = error.to_string();
-    assert!(
-        rendered.contains("UTF-8"),
-        "必须明确拒绝非法编码：{rendered}"
-    );
+    assert!(rendered.contains("UTF-8"), "必须明确拒绝非法编码：{rendered}");
     assert!(!rendered.contains("synthetic-conn-payload"));
     assert!(!rendered.contains('\u{fffd}'));
 }
@@ -236,11 +224,8 @@ async fn ws_query_binary_invalid_utf8_fails_closed() {
         br#"{"code":0,"action":"query","message":"synthetic-query-payload-"#.to_vec();
     query_bytes.push(0xff);
     query_bytes.extend_from_slice(br#""}"#);
-    let (port, seen) = start_ws_mock(vec![
-        vec![conn_ok_frame()],
-        vec![Message::Binary(query_bytes.into())],
-    ])
-    .await;
+    let (port, seen) =
+        start_ws_mock(vec![vec![conn_ok_frame()], vec![Message::Binary(query_bytes.into())]]).await;
     let config = ws_config(port);
 
     let error = exec_sql_ws(&config, "SELECT 1")
@@ -249,10 +234,7 @@ async fn ws_query_binary_invalid_utf8_fails_closed() {
 
     assert!(matches!(error, TaosError::Unavailable(_)));
     let rendered = error.to_string();
-    assert!(
-        rendered.contains("UTF-8"),
-        "必须明确拒绝非法编码：{rendered}"
-    );
+    assert!(rendered.contains("UTF-8"), "必须明确拒绝非法编码：{rendered}");
     assert_eq!(seen.lock().expect("轨迹锁")[1]["action"], "query");
     assert!(!rendered.contains("synthetic-query-payload"));
     assert!(!rendered.contains('\u{fffd}'));
@@ -264,18 +246,13 @@ async fn ws_non_data_frame_fails_closed() {
     let (port, _seen) = start_ws_mock(vec![vec![Message::Close(None)]]).await;
     let config = ws_config(port);
 
-    let error = exec_sql_ws(&config, "SELECT 1")
-        .await
-        .expect_err("非数据帧必须 fail-closed");
+    let error = exec_sql_ws(&config, "SELECT 1").await.expect_err("非数据帧必须 fail-closed");
 
     assert!(
         matches!(error, TaosError::Unavailable(_)),
         "非数据帧响应必须映射为 Unavailable: {error:?}"
     );
-    assert!(
-        error.to_string().contains("ws"),
-        "错误消息必须包含上下文 'ws': {error}"
-    );
+    assert!(error.to_string().contains("ws"), "错误消息必须包含上下文 'ws': {error}");
 }
 
 /// Ping 帧（非 Text/Binary 非 Close）在握手阶段也应 fail-closed。
@@ -284,9 +261,7 @@ async fn ws_ping_frame_fails_closed() {
     let (port, _seen) = start_ws_mock(vec![vec![Message::Ping(vec![].into())]]).await;
     let config = ws_config(port);
 
-    let error = exec_sql_ws(&config, "SELECT 1")
-        .await
-        .expect_err("Ping 帧必须 fail-closed");
+    let error = exec_sql_ws(&config, "SELECT 1").await.expect_err("Ping 帧必须 fail-closed");
 
     assert!(
         matches!(error, TaosError::Unavailable(_)),
@@ -317,9 +292,7 @@ async fn ws_stream_ends_before_handshake_fails_closed() {
     let port = start_ws_mock_closing_without_frame().await;
     let config = ws_config(port);
 
-    let error = exec_sql_ws(&config, "SELECT 1")
-        .await
-        .expect_err("握手前流结束必须 fail-closed");
+    let error = exec_sql_ws(&config, "SELECT 1").await.expect_err("握手前流结束必须 fail-closed");
 
     assert!(
         matches!(error, TaosError::Unavailable(_)),

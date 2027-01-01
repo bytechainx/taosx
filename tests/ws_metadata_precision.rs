@@ -1,10 +1,6 @@
 //! 原始 Text 元数据的未知大整数与大指数保真；两个入口均实际读完合成 INT 块。
 
-#![allow(
-    clippy::expect_used,
-    clippy::panic,
-    reason = "集成测试允许使用 expect/panic 快速失败"
-)]
+#![allow(clippy::expect_used, clippy::panic, reason = "集成测试允许使用 expect/panic 快速失败")]
 
 use std::time::Duration;
 
@@ -18,9 +14,7 @@ use tokio_tungstenite::{accept_async, tungstenite::Message};
 #[tokio::test]
 async fn unknown_metadata_numbers_preserve_literals_and_typed_rows() {
     for original_entry in [true, false] {
-        let listener = TcpListener::bind(("127.0.0.1", 0))
-            .await
-            .expect("离线 loopback");
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.expect("离线 loopback");
         let port = listener.local_addr().expect("随机端口").port();
         let mut mock = tokio::spawn(async move {
             timeout(Duration::from_secs(4), async {
@@ -130,17 +124,11 @@ async fn unknown_metadata_numbers_preserve_literals_and_typed_rows() {
         if let Some(body) = body {
             let output: Value = serde_json::from_str(&body).expect("原入口输出 JSON");
             assert_eq!(output["data"], json!([[11]]));
-            let extra = output["unknown_metadata"]["extra"]
-                .as_number()
-                .expect("未知大整数不得字符串化");
-            let huge = output["unknown_metadata"]["huge"]
-                .as_number()
-                .expect("未知大指数不得字符串化");
-            assert_eq!(
-                extra.to_string(),
-                "18446744073709551617",
-                "未知大整数不得舍入"
-            );
+            let extra =
+                output["unknown_metadata"]["extra"].as_number().expect("未知大整数不得字符串化");
+            let huge =
+                output["unknown_metadata"]["huge"].as_number().expect("未知大指数不得字符串化");
+            assert_eq!(extra.to_string(), "18446744073709551617", "未知大整数不得舍入");
             let original_metadata: Value = serde_json::from_str(&query_text)
                 .expect("实际 query 原文须通过 arbitrary_precision 精确解析");
             let expected_huge = original_metadata["unknown_metadata"]["huge"]

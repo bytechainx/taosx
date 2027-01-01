@@ -31,10 +31,7 @@ async fn serve_sequence(bodies: Vec<&'static str>) -> u16 {
                 "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
                 body.len()
             );
-            stream
-                .write_all(response.as_bytes())
-                .await
-                .expect("write response");
+            stream.write_all(response.as_bytes()).await.expect("write response");
         }
     });
     port
@@ -58,16 +55,10 @@ async fn failover_first_host_fails_second_succeeds() {
         ..TaosConfig::default()
     };
 
-    let pool = TaosPool::connect(config)
-        .await
-        .expect("failover 必须成功连接到第二 host");
+    let pool = TaosPool::connect(config).await.expect("failover 必须成功连接到第二 host");
 
     // 验证池最终连接的是第二 host（127.0.0.1），而非失败的首 host。
-    assert_eq!(
-        pool.config().host,
-        "127.0.0.1",
-        "failover 后 host 必须为成功的备用 host"
-    );
+    assert_eq!(pool.config().host, "127.0.0.1", "failover 后 host 必须为成功的备用 host");
     assert!(pool.liveness());
     assert!(!pool.is_closed());
 }
@@ -94,9 +85,7 @@ async fn failover_second_host_succeeds_after_two_failures() {
         ..TaosConfig::default()
     };
 
-    let pool = TaosPool::connect(config)
-        .await
-        .expect("failover 必须成功连接到第三 host");
+    let pool = TaosPool::connect(config).await.expect("failover 必须成功连接到第三 host");
 
     assert_eq!(pool.config().host, "127.0.0.1");
     assert!(pool.liveness());

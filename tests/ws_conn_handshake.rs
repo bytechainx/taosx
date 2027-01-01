@@ -163,9 +163,7 @@ async fn conn_handshake_then_query_returns_metadata() {
             ]
             .into(),
         )],
-        vec![Message::Text(
-            r#"{"code":0,"action":"fetch","id":1,"completed":true}"#.into(),
-        )],
+        vec![Message::Text(r#"{"code":0,"action":"fetch","id":1,"completed":true}"#.into())],
     ])
     .await;
     let config = ws_config(port);
@@ -174,23 +172,14 @@ async fn conn_handshake_then_query_returns_metadata() {
         .await
         .expect("conn code0 + query code0 必须成功");
 
-    assert!(
-        body.contains("\"fields_names\""),
-        "返回体必须是 query 元数据帧: {body}"
-    );
-    assert!(
-        body.contains("server_version()"),
-        "返回体必须含 query 字段名: {body}"
-    );
+    assert!(body.contains("\"fields_names\""), "返回体必须是 query 元数据帧: {body}");
+    assert!(body.contains("server_version()"), "返回体必须含 query 字段名: {body}");
 
     let requests = json_requests(&seen);
     assert_eq!(requests.len(), 5, "必须完整读取并结束结果: {requests:?}");
     assert_eq!(requests[0]["action"], "conn", "第一帧必须是 conn 握手");
     assert_eq!(requests[0]["args"]["user"], config.user);
-    assert_eq!(
-        requests[0]["args"]["password"], config.password,
-        "握手凭据必须取自配置"
-    );
+    assert_eq!(requests[0]["args"]["password"], config.password, "握手凭据必须取自配置");
     assert_eq!(requests[1]["action"], "query", "第二帧必须是 query");
     assert_eq!(requests[1]["args"]["sql"], SERVER_VERSION_QUERY);
     let response: serde_json::Value = serde_json::from_str(&body).expect("完整输出 JSON");
@@ -221,23 +210,16 @@ async fn conn_rejected_maps_to_err_without_leaking_password() {
     .await;
     let config = ws_config(port);
 
-    let error = exec_sql_ws(&config, SERVER_VERSION_QUERY)
-        .await
-        .expect_err("conn 非 0 code 必须失败");
+    let error =
+        exec_sql_ws(&config, SERVER_VERSION_QUERY).await.expect_err("conn 非 0 code 必须失败");
 
     assert!(
         matches!(error, TaosError::Unavailable(_)),
         "conn 失败必须映射为 Unavailable: {error:?}"
     );
     let rendered = error.to_string();
-    assert!(
-        rendered.contains("conn"),
-        "错误消息必须点明握手阶段: {rendered}"
-    );
-    assert!(
-        !rendered.contains(&config.password),
-        "错误消息不得含口令: {rendered}"
-    );
+    assert!(rendered.contains("conn"), "错误消息必须点明握手阶段: {rendered}");
+    assert!(!rendered.contains(&config.password), "错误消息不得含口令: {rendered}");
     assert_eq!(json_requests(&seen).len(), 1, "握手失败后不得继续发 query");
 }
 
@@ -267,10 +249,7 @@ async fn query_nonzero_code_is_error_not_success() {
         matches!(error, TaosError::Unavailable(_)),
         "非 0 code 必须映射为 Unavailable: {error:?}"
     );
-    assert!(
-        error.to_string().contains("65535"),
-        "错误消息必须含状态码: {error}"
-    );
+    assert!(error.to_string().contains("65535"), "错误消息必须含状态码: {error}");
 }
 
 /// ④-a **fail-open 必红对照**：模拟「未握手」的服务端行为（第 0 批即 65535 信封）。
@@ -279,25 +258,15 @@ async fn query_nonzero_code_is_error_not_success() {
 /// not connected",…})`）⇒ 用例红。修复后必须 `Err`，且首帧即失败时不得继续发 `query`。
 #[tokio::test]
 async fn not_connected_envelope_must_fail() {
-    let (port, seen) = start_ws_mock(vec![
-        vec![not_connected_frame()],
-        vec![not_connected_frame()],
-    ])
-    .await;
+    let (port, seen) =
+        start_ws_mock(vec![vec![not_connected_frame()], vec![not_connected_frame()]]).await;
 
     let error = exec_sql_ws(&ws_config(port), SERVER_VERSION_QUERY)
         .await
         .expect_err("P5 信封（server not connected）必须失败，不得当作成功");
 
-    assert!(
-        matches!(error, TaosError::Unavailable(_)),
-        "P5 信封必须映射为 Unavailable: {error:?}"
-    );
-    assert_eq!(
-        json_requests(&seen).len(),
-        1,
-        "首帧即失败后不得继续发 query"
-    );
+    assert!(matches!(error, TaosError::Unavailable(_)), "P5 信封必须映射为 Unavailable: {error:?}");
+    assert_eq!(json_requests(&seen).len(), 1, "首帧即失败后不得继续发 query");
 }
 
 /// ④-b 非 JSON 帧 ⇒ `Err`（不得把任意文本当成功返回）。
@@ -305,9 +274,8 @@ async fn not_connected_envelope_must_fail() {
 async fn non_json_frame_fails_closed() {
     let (port, _seen) = start_ws_mock(vec![vec![Message::Text("not json at all".into())]]).await;
 
-    let error = exec_sql_ws(&ws_config(port), SERVER_VERSION_QUERY)
-        .await
-        .expect_err("非 JSON 帧必须失败");
+    let error =
+        exec_sql_ws(&ws_config(port), SERVER_VERSION_QUERY).await.expect_err("非 JSON 帧必须失败");
 
     assert!(
         matches!(error, TaosError::Unavailable(_)),
@@ -331,23 +299,17 @@ async fn frame_without_code_field_fails_closed() {
         matches!(error, TaosError::Unavailable(_)),
         "缺 code 字段必须映射为 Unavailable: {error:?}"
     );
-    assert!(
-        error.to_string().contains("code"),
-        "错误消息必须点明缺 code: {error}"
-    );
+    assert!(error.to_string().contains("code"), "错误消息必须点明缺 code: {error}");
 }
 
 /// ④-d `code` 存在但非整数（字符串 `"0"`）⇒ `Err`。
 #[tokio::test]
 async fn non_integer_code_fails_closed() {
-    let (port, _seen) = start_ws_mock(vec![vec![Message::Text(
-        r#"{"code":"0","action":"conn"}"#.into(),
-    )]])
-    .await;
+    let (port, _seen) =
+        start_ws_mock(vec![vec![Message::Text(r#"{"code":"0","action":"conn"}"#.into())]]).await;
 
-    let error = exec_sql_ws(&ws_config(port), SERVER_VERSION_QUERY)
-        .await
-        .expect_err("code 非整数必须失败");
+    let error =
+        exec_sql_ws(&ws_config(port), SERVER_VERSION_QUERY).await.expect_err("code 非整数必须失败");
 
     assert!(
         matches!(error, TaosError::Unavailable(_)),
@@ -381,11 +343,8 @@ async fn query_frame_without_code_fails_closed() {
 /// ④-f query 阶段收到非数据帧（Ping）⇒ `Err`（fail-closed 对两步都生效）。
 #[tokio::test]
 async fn query_stage_non_data_frame_fails_closed() {
-    let (port, seen) = start_ws_mock(vec![
-        vec![conn_ok_frame()],
-        vec![Message::Ping(Vec::new().into())],
-    ])
-    .await;
+    let (port, seen) =
+        start_ws_mock(vec![vec![conn_ok_frame()], vec![Message::Ping(Vec::new().into())]]).await;
 
     let error = exec_sql_ws(&ws_config(port), SERVER_VERSION_QUERY)
         .await
@@ -397,8 +356,5 @@ async fn query_stage_non_data_frame_fails_closed() {
         matches!(error, TaosError::Unavailable(_)),
         "query 阶段非数据帧必须映射为 Unavailable: {error:?}"
     );
-    assert!(
-        error.to_string().contains("ws"),
-        "错误消息必须含上下文 'ws': {error}"
-    );
+    assert!(error.to_string().contains("ws"), "错误消息必须含上下文 'ws': {error}");
 }

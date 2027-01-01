@@ -41,8 +41,7 @@ impl TaosPool {
         points: &[TaosPoint],
     ) -> TaosResult<BatchWriteReport> {
         let max_rows = self.inner.config.batch_max_rows;
-        self.write_batch_chunked_report(table, points, max_rows)
-            .await
+        self.write_batch_chunked_report(table, points, max_rows).await
     }
 
     /// 幂等友好写：按配置 `write_max_attempts` 对可重试错误整批重试。
@@ -61,9 +60,7 @@ impl TaosPool {
             max_attempts: self.inner.config.write_max_attempts.max(1),
             ..crate::retry::RetryPolicy::for_idempotent_write()
         };
-        policy
-            .run(|| async { self.write_batch_report(table, points).await })
-            .await
+        policy.run(|| async { self.write_batch_report(table, points).await }).await
     }
 
     /// 带自定义 chunk 行数的批量写入。
@@ -77,9 +74,7 @@ impl TaosPool {
         points: &[TaosPoint],
         max_rows: usize,
     ) -> TaosResult<()> {
-        self.write_batch_chunked_report(table, points, max_rows)
-            .await
-            .map(|_| ())
+        self.write_batch_chunked_report(table, points, max_rows).await.map(|_| ())
     }
 
     /// 带自定义 chunk 行数的批量写入，返回结构化报告。
@@ -95,9 +90,7 @@ impl TaosPool {
         points: &[TaosPoint],
         max_rows: usize,
     ) -> TaosResult<BatchWriteReport> {
-        self.write_batch_chunked_outcome(table, points, max_rows)
-            .await
-            .map_err(Into::into)
+        self.write_batch_chunked_outcome(table, points, max_rows).await.map_err(Into::into)
     }
 
     /// 与 [`TaosPool::write_batch_chunked_report`] 相同，但部分成功时返回结构化
@@ -188,12 +181,7 @@ impl TaosPool {
             }
         }
         self.inner.metrics.inc_write_ok();
-        Ok(BatchWriteReport {
-            accepted,
-            failed: 0,
-            chunks_ok,
-            chunks_total,
-        })
+        Ok(BatchWriteReport { accepted, failed: 0, chunks_ok, chunks_total })
     }
 
     /// 写入一组技术点；委托显式批量 API。
@@ -300,9 +288,7 @@ impl TaosPool {
         futures_util::future::join_all(queries.iter().map(|query| async {
             SeriesQueryOutcome {
                 table: query.table.clone(),
-                result: self
-                    .query_series_inner(&query.table, query.start_ns, query.end_ns)
-                    .await,
+                result: self.query_series_inner(&query.table, query.start_ns, query.end_ns).await,
             }
         }))
         .await
@@ -326,9 +312,7 @@ impl TaosPool {
     ) -> TaosResult<Vec<StableSeriesGroup>> {
         validate_stable_ident(stable)?;
         if start_ns > end_ns {
-            return Err(TaosError::Invalid(
-                "query_stable_series: start > end".to_owned(),
-            ));
+            return Err(TaosError::Invalid("query_stable_series: start > end".to_owned()));
         }
         if let Err(error) = self.verify_decimal_schema(stable).await {
             if error.is_not_found() {
@@ -367,19 +351,13 @@ impl TaosPool {
                 continue;
             }
             let timestamp_ns = parse_ts_cell(&row[0], precision)?;
-            groups
-                .entry(row[4].clone())
-                .or_default()
-                .push(TaosPoint::new(
-                    row[3].clone(),
-                    timestamp_ns,
-                    row[1].clone(),
-                    row[2].clone(),
-                ));
+            groups.entry(row[4].clone()).or_default().push(TaosPoint::new(
+                row[3].clone(),
+                timestamp_ns,
+                row[1].clone(),
+                row[2].clone(),
+            ));
         }
-        Ok(groups
-            .into_iter()
-            .map(|(table, points)| StableSeriesGroup { table, points })
-            .collect())
+        Ok(groups.into_iter().map(|(table, points)| StableSeriesGroup { table, points }).collect())
     }
 }

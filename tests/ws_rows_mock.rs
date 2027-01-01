@@ -28,11 +28,8 @@ const NOTE: &str = "离线 mock 合成帧，仅验证 fetch / fetch_block / free
 
 /// 真实 `fetch_block` 二进制帧（头内 id = 1）。
 fn real_block_frame() -> Vec<u8> {
-    std::fs::read(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/tests/fixtures/fetch-block-20261012.bin"
-    ))
-    .expect("读取真实夹具")
+    std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/fetch-block-20261012.bin"))
+        .expect("读取真实夹具")
 }
 
 /// 按 action 回帧的脚本；第二个参数为该 action 第几次出现（从 0 起）。
@@ -57,9 +54,7 @@ async fn start_rows_mock(mut respond: Responder) -> (u16, JoinHandle<Vec<Value>>
             };
             let request: Value = serde_json::from_str(text.as_str()).expect("客户端请求为 JSON");
             let action = request["action"].as_str().expect("action").to_owned();
-            let req_id = request["args"]["req_id"]
-                .as_u64()
-                .expect("每个请求都带 req_id");
+            let req_id = request["args"]["req_id"].as_u64().expect("每个请求都带 req_id");
             let count = counts.entry(action.clone()).or_insert(0);
             let replies = respond(&action, req_id, *count);
             *count += 1;
@@ -147,10 +142,7 @@ fn happy_path(action: &str, req_id: u64, nth: usize) -> Vec<Message> {
 }
 
 fn actions(recorded: &[Value]) -> Vec<String> {
-    recorded
-        .iter()
-        .map(|request| request["action"].as_str().unwrap().to_owned())
-        .collect()
+    recorded.iter().map(|request| request["action"].as_str().unwrap().to_owned()).collect()
 }
 
 async fn recorded(handle: JoinHandle<Vec<Value>>) -> Vec<Value> {
@@ -169,20 +161,14 @@ async fn rows_read_until_completed_without_free_result() {
         .await
         .expect("完整结果读取必须成功");
 
-    assert_eq!(
-        result.fields_names,
-        vec!["server_version()", "now()", "1", "1.5", "'a'"]
-    );
+    assert_eq!(result.fields_names, vec!["server_version()", "now()", "1", "1.5", "'a'"]);
     assert_eq!(result.fields_types, vec![8, 9, 5, 7, 8]);
     assert_eq!(result.precision, TsPrecision::Ms);
     assert_eq!(
         result.rows,
         vec![vec![
             WsValue::Text("3.3.6.0".to_owned()),
-            WsValue::Timestamp {
-                value: 1_791_777_705_997,
-                precision: TsPrecision::Ms,
-            },
+            WsValue::Timestamp { value: 1_791_777_705_997, precision: TsPrecision::Ms },
             WsValue::Int(1),
             WsValue::Double(1.5),
             WsValue::Text("a".to_owned()),
@@ -196,10 +182,8 @@ async fn rows_read_until_completed_without_free_result() {
         "completed:true 后服务端已释放，不得再发 free_result"
     );
     // req_id 客户端生成且互不重复；fetch / fetch_block 以结果集句柄 id 路由。
-    let mut req_ids: Vec<u64> = requests
-        .iter()
-        .map(|request| request["args"]["req_id"].as_u64().unwrap())
-        .collect();
+    let mut req_ids: Vec<u64> =
+        requests.iter().map(|request| request["args"]["req_id"].as_u64().unwrap()).collect();
     req_ids.sort_unstable();
     req_ids.dedup();
     assert_eq!(req_ids.len(), requests.len());
@@ -212,12 +196,10 @@ async fn rows_read_until_completed_without_free_result() {
 #[tokio::test]
 async fn fetch_block_text_error_frame_is_error() {
     let (port, handle) =
-        start_rows_mock(Box::new(
-            |action: &str, req_id: u64, nth: usize| match action {
-                "fetch_block" => error_frame("fetch_block", req_id, 65535),
-                _ => happy_path(action, req_id, nth),
-            },
-        ))
+        start_rows_mock(Box::new(|action: &str, req_id: u64, nth: usize| match action {
+            "fetch_block" => error_frame("fetch_block", req_id, 65535),
+            _ => happy_path(action, req_id, nth),
+        }))
         .await;
     let error = exec_sql_ws_rows(&ws_config(port), "select 1")
         .await
@@ -230,43 +212,27 @@ async fn fetch_block_text_error_frame_is_error() {
 
     // fetch_block 出错时服务端句柄状态未知：补发 free_result（对已释放句柄为 no-op），且不等待。
     let requests = recorded(handle).await;
-    assert_eq!(
-        actions(&requests),
-        vec!["conn", "query", "fetch", "fetch_block", "free_result"]
-    );
+    assert_eq!(actions(&requests), vec!["conn", "query", "fetch", "fetch_block", "free_result"]);
 }
 
 /// 本地中途放弃（超 `max_query_rows`）：发 `free_result` 且不等待响应（mock 永不回帧）。
 #[tokio::test]
 async fn abandon_sends_free_result_without_waiting() {
     let (port, handle) =
-        start_rows_mock(Box::new(
-            |action: &str, req_id: u64, nth: usize| match action {
-                "fetch" => fetch_rows(req_id, 2),
-                _ => happy_path(action, req_id, nth),
-            },
-        ))
+        start_rows_mock(Box::new(|action: &str, req_id: u64, nth: usize| match action {
+            "fetch" => fetch_rows(req_id, 2),
+            _ => happy_path(action, req_id, nth),
+        }))
         .await;
-    let config = TaosConfig {
-        max_query_rows: 1,
-        ..ws_config(port)
-    };
+    let config = TaosConfig { max_query_rows: 1, ..ws_config(port) };
     let started = Instant::now();
-    let error = exec_sql_ws_rows(&config, "select 1")
-        .await
-        .expect_err("超行数必须报错");
-    assert!(
-        started.elapsed() < Duration::from_secs(1),
-        "free_result 不得等待响应"
-    );
+    let error = exec_sql_ws_rows(&config, "select 1").await.expect_err("超行数必须报错");
+    assert!(started.elapsed() < Duration::from_secs(1), "free_result 不得等待响应");
     assert!(matches!(error, TaosError::Unavailable(_)), "{error:?}");
     assert!(error.to_string().contains("max_query_rows"), "{error}");
 
     let requests = recorded(handle).await;
-    assert_eq!(
-        actions(&requests),
-        vec!["conn", "query", "fetch", "free_result"]
-    );
+    assert_eq!(actions(&requests), vec!["conn", "query", "fetch", "free_result"]);
     assert_eq!(requests[3]["args"]["id"], json!(1));
 }
 
@@ -274,16 +240,13 @@ async fn abandon_sends_free_result_without_waiting() {
 #[tokio::test]
 async fn fetch_error_means_released_without_free_result() {
     let (port, handle) =
-        start_rows_mock(Box::new(
-            |action: &str, req_id: u64, nth: usize| match action {
-                "fetch" => error_frame("fetch", req_id, 9732),
-                _ => happy_path(action, req_id, nth),
-            },
-        ))
+        start_rows_mock(Box::new(|action: &str, req_id: u64, nth: usize| match action {
+            "fetch" => error_frame("fetch", req_id, 9732),
+            _ => happy_path(action, req_id, nth),
+        }))
         .await;
-    let error = exec_sql_ws_rows(&ws_config(port), "select 1")
-        .await
-        .expect_err("fetch 错误必须报错");
+    let error =
+        exec_sql_ws_rows(&ws_config(port), "select 1").await.expect_err("fetch 错误必须报错");
     assert!(matches!(error, TaosError::Unavailable(_)), "{error:?}");
     assert!(error.to_string().contains("9732"), "{error}");
     let requests = recorded(handle).await;
@@ -294,43 +257,33 @@ async fn fetch_error_means_released_without_free_result() {
 #[tokio::test]
 async fn binary_frame_with_unknown_id_is_rejected() {
     let (port, handle) =
-        start_rows_mock(Box::new(
-            |action: &str, req_id: u64, nth: usize| match action {
-                "fetch_block" => {
-                    let mut frame = real_block_frame();
-                    frame[8..16].copy_from_slice(&2u64.to_le_bytes());
-                    vec![Message::Binary(frame.into())]
-                }
-                _ => happy_path(action, req_id, nth),
-            },
-        ))
+        start_rows_mock(Box::new(|action: &str, req_id: u64, nth: usize| match action {
+            "fetch_block" => {
+                let mut frame = real_block_frame();
+                frame[8..16].copy_from_slice(&2u64.to_le_bytes());
+                vec![Message::Binary(frame.into())]
+            }
+            _ => happy_path(action, req_id, nth),
+        }))
         .await;
-    let error = exec_sql_ws_rows(&ws_config(port), "select 1")
-        .await
-        .expect_err("id 不符必须报错");
+    let error = exec_sql_ws_rows(&ws_config(port), "select 1").await.expect_err("id 不符必须报错");
     assert!(matches!(error, TaosError::Unavailable(_)), "{error:?}");
     assert!(error.to_string().contains("id=2"), "{error}");
     let requests = recorded(handle).await;
-    assert_eq!(
-        actions(&requests).last().map(String::as_str),
-        Some("free_result")
-    );
+    assert_eq!(actions(&requests).last().map(String::as_str), Some("free_result"));
 }
 
 /// fetch 响应的 `req_id` 回显与请求不配对：fail-closed。
 #[tokio::test]
 async fn fetch_reply_with_mismatched_req_id_is_rejected() {
     let (port, handle) =
-        start_rows_mock(Box::new(
-            |action: &str, req_id: u64, nth: usize| match action {
-                "fetch" => fetch_rows(req_id + 100, 1),
-                _ => happy_path(action, req_id, nth),
-            },
-        ))
+        start_rows_mock(Box::new(|action: &str, req_id: u64, nth: usize| match action {
+            "fetch" => fetch_rows(req_id + 100, 1),
+            _ => happy_path(action, req_id, nth),
+        }))
         .await;
-    let error = exec_sql_ws_rows(&ws_config(port), "select 1")
-        .await
-        .expect_err("req_id 不配对必须报错");
+    let error =
+        exec_sql_ws_rows(&ws_config(port), "select 1").await.expect_err("req_id 不配对必须报错");
     assert!(matches!(error, TaosError::Unavailable(_)), "{error:?}");
     assert!(error.to_string().contains("req_id"), "{error}");
     let _ = recorded(handle).await;
@@ -340,33 +293,27 @@ async fn fetch_reply_with_mismatched_req_id_is_rejected() {
 #[tokio::test]
 async fn malformed_block_is_serialization_error() {
     let (port, handle) =
-        start_rows_mock(Box::new(
-            |action: &str, req_id: u64, nth: usize| match action {
-                "fetch_block" => {
-                    let mut frame = real_block_frame();
-                    frame[16..20].copy_from_slice(&9u32.to_le_bytes());
-                    vec![Message::Binary(frame.into())]
-                }
-                _ => happy_path(action, req_id, nth),
-            },
-        ))
+        start_rows_mock(Box::new(|action: &str, req_id: u64, nth: usize| match action {
+            "fetch_block" => {
+                let mut frame = real_block_frame();
+                frame[16..20].copy_from_slice(&9u32.to_le_bytes());
+                vec![Message::Binary(frame.into())]
+            }
+            _ => happy_path(action, req_id, nth),
+        }))
         .await;
-    let error = exec_sql_ws_rows(&ws_config(port), "select 1")
-        .await
-        .expect_err("version 不符必须报错");
+    let error =
+        exec_sql_ws_rows(&ws_config(port), "select 1").await.expect_err("version 不符必须报错");
     assert!(matches!(error, TaosError::Serialization(_)), "{error:?}");
     let requests = recorded(handle).await;
-    assert_eq!(
-        actions(&requests).last().map(String::as_str),
-        Some("free_result")
-    );
+    assert_eq!(actions(&requests).last().map(String::as_str), Some("free_result"));
 }
 
 /// 非查询语句（`is_update`）：不发 fetch，返回零行。
 #[tokio::test]
 async fn update_statement_returns_empty_without_fetch() {
-    let (port, handle) = start_rows_mock(Box::new(|action: &str, req_id: u64, _nth: usize| {
-        match action {
+    let (port, handle) =
+        start_rows_mock(Box::new(|action: &str, req_id: u64, _nth: usize| match action {
             "conn" => conn_ok(req_id),
             "query" => text(&json!({
                 "_synthetic": true, "_note": NOTE,
@@ -375,9 +322,8 @@ async fn update_statement_returns_empty_without_fetch() {
                 "fields_names": null, "fields_types": null, "fields_lengths": null, "precision": 0
             })),
             _ => Vec::new(),
-        }
-    }))
-    .await;
+        }))
+        .await;
     let result = exec_sql_ws_rows(&ws_config(port), "insert into t values(now, 1)")
         .await
         .expect("写入语句成功");

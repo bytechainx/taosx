@@ -61,10 +61,7 @@ pub(super) fn env_non_empty(name: &str) -> Option<String> {
 
 /// 读取 trim 后非空的环境变量。
 pub(super) fn env_trimmed(name: &str) -> Option<String> {
-    std::env::var(name)
-        .ok()
-        .map(|value| value.trim().to_owned())
-        .filter(|value| !value.is_empty())
+    std::env::var(name).ok().map(|value| value.trim().to_owned()).filter(|value| !value.is_empty())
 }
 
 /// 读取并解析环境变量；trim 后为空视为未设置，返回 `Ok(None)`，
@@ -102,15 +99,10 @@ pub(super) fn env_bool(name: &str) -> TaosResult<Option<bool>> {
 
 /// 判断主机是否为 loopback（`localhost` 或环回 IP）。
 pub(super) fn host_is_loopback(host: &str) -> bool {
-    let host = host
-        .strip_prefix('[')
-        .and_then(|value| value.strip_suffix(']'))
-        .unwrap_or(host);
+    let host = host.strip_prefix('[').and_then(|value| value.strip_suffix(']')).unwrap_or(host);
     host.eq_ignore_ascii_case("localhost")
         || host.eq_ignore_ascii_case("localhost.")
-        || host
-            .parse::<std::net::IpAddr>()
-            .is_ok_and(|ip| ip.is_loopback())
+        || host.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback())
 }
 
 /// 主机名字面量校验（拒绝 URL、凭据、空白与路径成分）。
@@ -128,10 +120,8 @@ pub(super) fn valid_host(host: &str) -> bool {
     {
         return false;
     }
-    let unbracketed = trimmed
-        .strip_prefix('[')
-        .and_then(|value| value.strip_suffix(']'))
-        .unwrap_or(trimmed);
+    let unbracketed =
+        trimmed.strip_prefix('[').and_then(|value| value.strip_suffix(']')).unwrap_or(trimmed);
     if unbracketed.contains(':') {
         return unbracketed.parse::<std::net::IpAddr>().is_ok();
     }
@@ -146,9 +136,7 @@ pub(super) fn valid_ident(value: &str) -> bool {
         return false;
     }
     let mut characters = value.chars();
-    characters
-        .next()
-        .is_some_and(|first| first.is_ascii_alphabetic() || first == '_')
+    characters.next().is_some_and(|first| first.is_ascii_alphabetic() || first == '_')
         && characters.all(|character| character.is_ascii_alphanumeric() || character == '_')
 }
 
@@ -192,13 +180,7 @@ mod tests {
         std::env::set_var(name, "not-a-number");
         let error = env_parsed::<u64>(name).expect_err("非法取值必须拒绝");
         std::env::remove_var(name);
-        assert!(
-            error.to_string().contains(name),
-            "错误消息必须包含变量名: {error}"
-        );
-        assert!(
-            !error.to_string().contains("not-a-number"),
-            "错误消息不得回显取值: {error}"
-        );
+        assert!(error.to_string().contains(name), "错误消息必须包含变量名: {error}");
+        assert!(!error.to_string().contains("not-a-number"), "错误消息不得回显取值: {error}");
     }
 }

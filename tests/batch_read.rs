@@ -135,12 +135,7 @@ where
 }
 
 fn count_containing(requests: &Arc<Mutex<Vec<String>>>, needle: &str) -> usize {
-    requests
-        .lock()
-        .expect("requests")
-        .iter()
-        .filter(|request| request.contains(needle))
-        .count()
+    requests.lock().expect("requests").iter().filter(|request| request.contains(needle)).count()
 }
 
 /// `query_series_batch`：多表并发、按请求顺序返回、单表失败隔离。
@@ -181,11 +176,7 @@ async fn query_series_batch_orders_and_isolates() {
     assert_eq!(first[0].tag_value, "BTC");
     assert_eq!(first[0].timestamp_ns, 1_700_000_000_000_000_000);
 
-    assert!(
-        outcomes[1].result.is_err(),
-        "bad_table 必须隔离为项级错误: {:?}",
-        outcomes[1].result
-    );
+    assert!(outcomes[1].result.is_err(), "bad_table 必须隔离为项级错误: {:?}", outcomes[1].result);
 
     let third = outcomes[2].result.as_ref().expect("t3 必须成功");
     assert_eq!(third.len(), 1);
@@ -221,10 +212,8 @@ async fn query_stable_series_groups_by_tbname() {
     .await;
     let pool = pool_for(port);
 
-    let groups = pool
-        .query_stable_series("stable", 0, i64::MAX)
-        .await
-        .expect("stable 批量读必须成功");
+    let groups =
+        pool.query_stable_series("stable", 0, i64::MAX).await.expect("stable 批量读必须成功");
     assert_eq!(groups.len(), 2);
     assert_eq!(groups[0].table, "stable_s01");
     assert_eq!(groups[0].points.len(), 2);
@@ -259,10 +248,8 @@ async fn query_stable_series_missing_returns_empty() {
 async fn query_stable_series_rejects_inverted_range() {
     let (port, _requests) = spawn_classifier(|_| EMPTY_OK.to_owned()).await;
     let pool = pool_for(port);
-    let error = pool
-        .query_stable_series("stable", 100, 50)
-        .await
-        .expect_err("start > end 必须拒绝");
+    let error =
+        pool.query_stable_series("stable", 100, 50).await.expect_err("start > end 必须拒绝");
     assert!(matches!(error, TaosError::Invalid(_)), "{error:?}");
 }
 
@@ -283,16 +270,11 @@ async fn read_batcher_threshold_flushes_batch() {
     .await;
     let batcher = Arc::new(ReadBatcher::new(
         pool_for(port),
-        ReadBatcherConfig {
-            max_requests: 2,
-            flush_interval: Duration::from_secs(60),
-        },
+        ReadBatcherConfig { max_requests: 2, flush_interval: Duration::from_secs(60) },
     ));
 
-    let (first, second) = tokio::join!(
-        batcher.query("t1", 0, i64::MAX),
-        batcher.query("t2", 0, i64::MAX),
-    );
+    let (first, second) =
+        tokio::join!(batcher.query("t1", 0, i64::MAX), batcher.query("t2", 0, i64::MAX),);
     let first = first.expect("t1 必须成功");
     let second = second.expect("t2 必须成功");
     assert_eq!(first[0].tag_value, "BTC");
@@ -317,10 +299,7 @@ async fn read_batcher_single_query_and_close_gate() {
     .await;
     let batcher = ReadBatcher::new(
         pool_for(port),
-        ReadBatcherConfig {
-            max_requests: 64,
-            flush_interval: Duration::from_millis(20),
-        },
+        ReadBatcherConfig { max_requests: 64, flush_interval: Duration::from_millis(20) },
     );
 
     let rows = tokio::time::timeout(Duration::from_secs(5), batcher.query("solo", 0, i64::MAX))
@@ -331,10 +310,7 @@ async fn read_batcher_single_query_and_close_gate() {
 
     let report = batcher.close().await.expect("close");
     assert_eq!(report.requests, 0);
-    let error = batcher
-        .query("late", 0, i64::MAX)
-        .await
-        .expect_err("close 后 query 必须拒绝");
+    let error = batcher.query("late", 0, i64::MAX).await.expect_err("close 后 query 必须拒绝");
     assert!(matches!(error, TaosError::Closed(_)), "{error:?}");
 
     let flushed = batcher.flush().await.expect_err("closed 后 flush 必须拒绝");
@@ -354,10 +330,7 @@ async fn read_batcher_explicit_flush() {
     .await;
     let batcher = Arc::new(ReadBatcher::new(
         pool_for(port),
-        ReadBatcherConfig {
-            max_requests: 64,
-            flush_interval: Duration::from_secs(60),
-        },
+        ReadBatcherConfig { max_requests: 64, flush_interval: Duration::from_secs(60) },
     ));
 
     let worker = {
@@ -387,10 +360,7 @@ async fn dropped_close_finishes_after_inflight_flush() {
     let listener = TcpListener::bind(("127.0.0.1", 0)).await.expect("绑定桩");
     let batcher = ReadBatcher::new(
         pool_for(listener.local_addr().expect("桩地址").port()),
-        ReadBatcherConfig {
-            max_requests: 1,
-            flush_interval: Duration::from_secs(60),
-        },
+        ReadBatcherConfig { max_requests: 1, flush_interval: Duration::from_secs(60) },
     );
     let mut query = Box::pin(batcher.query("btc", 0, i64::MAX));
     let (mut stream, _) = tokio::time::timeout(Duration::from_secs(3), async {
@@ -457,10 +427,7 @@ async fn dropped_only_waiter_is_flushed_by_window() {
     .await;
     let batcher = ReadBatcher::new(
         pool_for(port),
-        ReadBatcherConfig {
-            max_requests: 2,
-            flush_interval: Duration::from_millis(50),
-        },
+        ReadBatcherConfig { max_requests: 2, flush_interval: Duration::from_millis(50) },
     );
     let mut query = Box::pin(batcher.query("btc", 0, i64::MAX));
     assert!(futures_util::poll!(&mut query).is_pending());

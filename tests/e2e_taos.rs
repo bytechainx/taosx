@@ -436,47 +436,29 @@ fn assert_coverage_complete() {
     let missing: Vec<&(&str, &str)> = declared.difference(&executed).collect();
     let ghost: Vec<&(&str, &str)> = executed.difference(&declared).collect();
 
-    assert!(
-        missing.is_empty(),
-        "以下 {} 条公开条目被声明却未执行：{missing:?}",
-        missing.len()
-    );
-    assert!(
-        ghost.is_empty(),
-        "以下 {} 条执行未登记在清单：{ghost:?}",
-        ghost.len()
-    );
-    eprintln!(
-        "E2E 覆盖：{}/{} 条公开条目全部执行（taosx）",
-        executed.len(),
-        declared.len()
-    );
+    assert!(missing.is_empty(), "以下 {} 条公开条目被声明却未执行：{missing:?}", missing.len());
+    assert!(ghost.is_empty(), "以下 {} 条执行未登记在清单：{ghost:?}", ghost.len());
+    eprintln!("E2E 覆盖：{}/{} 条公开条目全部执行（taosx）", executed.len(), declared.len());
 }
 
 /// 进程内唯一的资源名：`<前缀>_<pid>_<纳秒>`。
 fn unique_name(prefix: &str) -> String {
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("系统时钟应晚于 UNIX_EPOCH")
-        .as_nanos();
+    let nanos =
+        SystemTime::now().duration_since(UNIX_EPOCH).expect("系统时钟应晚于 UNIX_EPOCH").as_nanos();
     format!("{prefix}_{}_{}", std::process::id(), nanos)
 }
 
 /// 唯一化 tag 值（≤48 UTF-8 字节，十六进制编码后进入子表名）。
 fn unique_tag() -> String {
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("系统时钟应晚于 UNIX_EPOCH")
-        .as_nanos();
+    let nanos =
+        SystemTime::now().duration_since(UNIX_EPOCH).expect("系统时钟应晚于 UNIX_EPOCH").as_nanos();
     format!("s{}x{}", std::process::id(), nanos % 100_000_000)
 }
 
 /// 秒对齐的纳秒时间戳：对 ms / us / ns 三种库精度都无损。
 fn aligned_now_ns() -> i64 {
-    let seconds = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("系统时钟应晚于 UNIX_EPOCH")
-        .as_secs();
+    let seconds =
+        SystemTime::now().duration_since(UNIX_EPOCH).expect("系统时钟应晚于 UNIX_EPOCH").as_secs();
     i64::try_from(seconds).expect("时间戳应在 i64 范围内") * 1_000_000_000
 }
 
@@ -497,17 +479,12 @@ struct ResourceRegistry {
 
 impl ResourceRegistry {
     fn new() -> Self {
-        Self {
-            stables: Mutex::new(Vec::new()),
-        }
+        Self { stables: Mutex::new(Vec::new()) }
     }
 
     /// 建表**之前**登记（幂等清理的前提）。
     fn register_stable(&self, stable: &str) {
-        self.stables
-            .lock()
-            .expect("资源登记表锁中毒")
-            .push(stable.to_owned());
+        self.stables.lock().expect("资源登记表锁中毒").push(stable.to_owned());
     }
 
     fn names(&self) -> Vec<String> {
@@ -555,10 +532,7 @@ fn phase_constants() {
     let mut seen = BTreeSet::new();
     for (id, value) in env_consts {
         hit("const", id);
-        assert!(
-            value.starts_with(ENV_PREFIX),
-            "{id} 必须带前缀 {ENV_PREFIX}，实际 {value}"
-        );
+        assert!(value.starts_with(ENV_PREFIX), "{id} 必须带前缀 {ENV_PREFIX}，实际 {value}");
         assert!(seen.insert(value), "{id} 与其它常量重复：{value}");
     }
     assert_eq!(ENV_PREFIX, "FOUNDATIONX_TAOSX_");
@@ -602,71 +576,30 @@ fn phase_constants() {
         HARD_MAX_TIMEOUT.as_millis() + 1
     ))
     .expect_err("超过 HARD_MAX_TIMEOUT 必须 fail-closed");
-    assert!(
-        over_timeout.to_string().contains("timeout"),
-        "{over_timeout}"
-    );
+    assert!(over_timeout.to_string().contains("timeout"), "{over_timeout}");
     let over_attempts = TaosConfig::from_toml(&format!(
         "schema_version = 1\nwrite_max_attempts = {}\n",
         HARD_MAX_WRITE_MAX_ATTEMPTS + 1
     ))
     .expect_err("超过 HARD_MAX_WRITE_MAX_ATTEMPTS 必须 fail-closed");
-    assert!(
-        over_attempts.to_string().contains("write_max_attempts"),
-        "{over_attempts}"
-    );
+    assert!(over_attempts.to_string().contains("write_max_attempts"), "{over_attempts}");
 }
 
 /// 阶段 2：不依赖真实服务的值类型（错误分类、精度/传输枚举、重试策略、报告结构、DTO）。
-#[expect(
-    clippy::too_many_lines,
-    reason = "E2E 阶段 2 集中覆盖全部公开值类型与枚举变体，拆分会割裂清单对照"
-)]
 fn phase_value_types() {
     // —— TaosError：10 个变体逐个构造，并逐条核对分类与错误码语义 ——
     hit("type", "TaosError");
     let variants: [(&'static str, TaosError, bool); 10] = [
-        (
-            "TaosError::Backend",
-            TaosError::Backend {
-                code: 0,
-                message: "e2e".into(),
-            },
-            false,
-        ),
+        ("TaosError::Backend", TaosError::Backend { code: 0, message: "e2e".into() }, false),
         ("TaosError::Closed", TaosError::Closed("e2e".into()), false),
         ("TaosError::Config", TaosError::Config("e2e".into()), false),
-        (
-            "TaosError::Connection",
-            TaosError::Connection("e2e".into()),
-            true,
-        ),
-        (
-            "TaosError::Invalid",
-            TaosError::Invalid("e2e".into()),
-            false,
-        ),
-        (
-            "TaosError::Io",
-            TaosError::Io(std::io::Error::other("e2e")),
-            true,
-        ),
-        (
-            "TaosError::Serialization",
-            TaosError::Serialization("e2e".into()),
-            false,
-        ),
+        ("TaosError::Connection", TaosError::Connection("e2e".into()), true),
+        ("TaosError::Invalid", TaosError::Invalid("e2e".into()), false),
+        ("TaosError::Io", TaosError::Io(std::io::Error::other("e2e")), true),
+        ("TaosError::Serialization", TaosError::Serialization("e2e".into()), false),
         ("TaosError::Timeout", TaosError::Timeout("e2e".into()), true),
-        (
-            "TaosError::Unavailable",
-            TaosError::Unavailable("e2e".into()),
-            true,
-        ),
-        (
-            "TaosError::Unsupported",
-            TaosError::Unsupported("e2e".into()),
-            false,
-        ),
+        ("TaosError::Unavailable", TaosError::Unavailable("e2e".into()), true),
+        ("TaosError::Unsupported", TaosError::Unsupported("e2e".into()), false),
     ];
     for (id, error, retryable) in variants {
         hit("variant", id);
@@ -674,11 +607,7 @@ fn phase_value_types() {
         let is_backend = matches!(&error, TaosError::Backend { .. });
         let is_io = matches!(&error, TaosError::Io(_));
         hit("fn", "TaosError::is_retryable");
-        assert_eq!(
-            error.is_retryable(),
-            retryable,
-            "{id} 的可重试分类不符合契约"
-        );
+        assert_eq!(error.is_retryable(), retryable, "{id} 的可重试分类不符合契约");
         hit("fn", "TaosError::taos_code");
         let code = error.taos_code();
         hit("fn", "TaosError::is_not_found");
@@ -691,17 +620,10 @@ fn phase_value_types() {
         }
         hit("fn", "TaosError::with_message");
         let replaced = error.with_message("e2e-替换");
-        assert_eq!(
-            replaced.is_retryable(),
-            retryable,
-            "with_message 必须保留分类"
-        );
+        assert_eq!(replaced.is_retryable(), retryable, "with_message 必须保留分类");
         if !is_io {
             // `Io` 变体按契约保留底层 io 错误，不采用替换文案。
-            assert!(
-                replaced.to_string().contains("e2e-替换"),
-                "{id} with_message 必须替换消息"
-            );
+            assert!(replaced.to_string().contains("e2e-替换"), "{id} with_message 必须替换消息");
         }
         assert_ne!(replaced.to_string(), "");
     }
@@ -710,37 +632,19 @@ fn phase_value_types() {
     assert_eq!(TaosError::backend("e2e").taos_code(), Some(0));
 
     hit("fn", "TaosError::from_taos_code");
-    assert!(matches!(
-        TaosError::from_taos_code(896, "繁忙"),
-        TaosError::Unavailable(_)
-    ));
+    assert!(matches!(TaosError::from_taos_code(896, "繁忙"), TaosError::Unavailable(_)));
     let not_exist = TaosError::from_taos_code(0x2603, "表不存在");
     assert!(not_exist.is_not_found());
     assert_eq!(not_exist.taos_code(), Some(0x2603));
     assert!(!not_exist.is_retryable());
-    assert!(matches!(
-        TaosError::from_taos_code(42, "语法错误"),
-        TaosError::Invalid(_)
-    ));
-    assert!(matches!(
-        TaosError::from_taos_code(-1, "内部错误"),
-        TaosError::Backend { .. }
-    ));
+    assert!(matches!(TaosError::from_taos_code(42, "语法错误"), TaosError::Invalid(_)));
+    assert!(matches!(TaosError::from_taos_code(-1, "内部错误"), TaosError::Backend { .. }));
 
     hit("fn", "TaosError::from_http_status");
-    assert!(matches!(
-        TaosError::from_http_status(408, ""),
-        TaosError::Timeout(_)
-    ));
-    assert!(matches!(
-        TaosError::from_http_status(429, ""),
-        TaosError::Unavailable(_)
-    ));
+    assert!(matches!(TaosError::from_http_status(408, ""), TaosError::Timeout(_)));
+    assert!(matches!(TaosError::from_http_status(429, ""), TaosError::Unavailable(_)));
     assert!(TaosError::from_http_status(503, "").is_retryable());
-    assert!(matches!(
-        TaosError::from_http_status(401, ""),
-        TaosError::Backend { .. }
-    ));
+    assert!(matches!(TaosError::from_http_status(401, ""), TaosError::Backend { .. }));
 
     // —— 精度与传输枚举：每个变体都构造，并核对 parse 接受集 ——
     hit("type", "TransportMode");
@@ -749,15 +653,9 @@ fn phase_value_types() {
     assert_eq!(TransportMode::parse("rest"), Some(TransportMode::Rest));
     assert_eq!(TransportMode::parse("HTTP"), Some(TransportMode::Rest));
     hit("variant", "TransportMode::NativeWs");
-    assert_eq!(
-        TransportMode::parse("native"),
-        Some(TransportMode::NativeWs)
-    );
+    assert_eq!(TransportMode::parse("native"), Some(TransportMode::NativeWs));
     assert_eq!(TransportMode::parse("ws"), Some(TransportMode::NativeWs));
-    assert_eq!(
-        TransportMode::parse("native_wS"),
-        Some(TransportMode::NativeWs)
-    );
+    assert_eq!(TransportMode::parse("native_wS"), Some(TransportMode::NativeWs));
     assert_eq!(TransportMode::parse("bogus"), None);
     // `as_str()` 的输出必须能被 `parse` 接受（issue #16）：修复前 `NativeWs` 断裂
     // （`as_str()` 给 `nativews`，接受集里只有 `native`/`ws`/`native_ws`/`native-ws`），
@@ -783,13 +681,7 @@ fn phase_value_types() {
         ("WsValue::UInt", WsValue::UInt(1)),
         ("WsValue::Float", WsValue::Float(1.5)),
         ("WsValue::Double", WsValue::Double(1.5)),
-        (
-            "WsValue::Timestamp",
-            WsValue::Timestamp {
-                value: 0,
-                precision: TsPrecision::Ms,
-            },
-        ),
+        ("WsValue::Timestamp", WsValue::Timestamp { value: 0, precision: TsPrecision::Ms }),
         ("WsValue::Text", WsValue::Text("e2e".into())),
         ("WsValue::Bytes", WsValue::Bytes(vec![0, 0xff])),
     ];
@@ -836,10 +728,7 @@ fn phase_value_types() {
     // [1ms, 3ms) → 包含式原生网格 1..=2。
     let window = to_native_grid(delta, 3 * delta, delta).expect("合法区间必须成功");
     // 穷尽解构（不写 `..`）：新增公开字段会在此处编译失败，强制补齐覆盖。
-    let GridWindow {
-        native_start,
-        native_end,
-    } = window;
+    let GridWindow { native_start, native_end } = window;
     hit("field", "GridWindow::native_start");
     assert_eq!(native_start, 1);
     hit("field", "GridWindow::native_end");
@@ -880,19 +769,11 @@ fn phase_value_types() {
     hit("fn", "RetryPolicy::backoff_for_attempt");
     assert!(probe.backoff_for_attempt(0) <= probe.max_backoff);
     hit("fn", "RetryPolicy::is_retryable");
-    assert!(RetryPolicy::is_retryable(&TaosError::Connection(
-        "x".into()
-    )));
+    assert!(RetryPolicy::is_retryable(&TaosError::Connection("x".into())));
     assert!(!RetryPolicy::is_retryable(&TaosError::Config("x".into())));
 
     // 穷尽解构（不写 `..`）：新增公开字段会在此处编译失败，强制补齐覆盖。
-    let RetryPolicy {
-        max_attempts,
-        initial_backoff,
-        max_backoff,
-        jitter_ratio,
-        deadline,
-    } = probe;
+    let RetryPolicy { max_attempts, initial_backoff, max_backoff, jitter_ratio, deadline } = probe;
     hit("field", "RetryPolicy::max_attempts");
     assert_eq!(max_attempts, 8);
     hit("field", "RetryPolicy::initial_backoff");
@@ -906,27 +787,13 @@ fn phase_value_types() {
 
     // —— BatchWriteReport：类型 + 4 字段 + is_complete ——
     hit("type", "BatchWriteReport");
-    let complete = BatchWriteReport {
-        accepted: 3,
-        failed: 0,
-        chunks_ok: 2,
-        chunks_total: 2,
-    };
+    let complete = BatchWriteReport { accepted: 3, failed: 0, chunks_ok: 2, chunks_total: 2 };
     hit("fn", "BatchWriteReport::is_complete");
     assert!(complete.is_complete());
-    assert!(!BatchWriteReport {
-        accepted: 1,
-        failed: 1,
-        chunks_ok: 1,
-        chunks_total: 2,
-    }
-    .is_complete());
-    let BatchWriteReport {
-        accepted,
-        failed,
-        chunks_ok,
-        chunks_total,
-    } = complete;
+    assert!(
+        !BatchWriteReport { accepted: 1, failed: 1, chunks_ok: 1, chunks_total: 2 }.is_complete()
+    );
+    let BatchWriteReport { accepted, failed, chunks_ok, chunks_total } = complete;
     hit("field", "BatchWriteReport::accepted");
     assert_eq!(accepted, 3);
     hit("field", "BatchWriteReport::failed");
@@ -938,41 +805,24 @@ fn phase_value_types() {
 
     // —— BatchWritePartialError：类型 + 2 字段（部分成功语义） ——
     hit("type", "BatchWritePartialError");
-    let partial = BatchWritePartialError {
-        report: complete,
-        source: TaosError::backend("e2e"),
-    };
-    let BatchWritePartialError {
-        report: partial_report,
-        source,
-    } = partial;
+    let partial = BatchWritePartialError { report: complete, source: TaosError::backend("e2e") };
+    let BatchWritePartialError { report: partial_report, source } = partial;
     hit("field", "BatchWritePartialError::report");
     assert_eq!(partial_report.accepted, 3);
     hit("field", "BatchWritePartialError::source");
     assert!(!source.is_retryable());
     // From<BatchWritePartialError> for TaosError：文案必须带 accepted/failed。
-    let mapped: TaosError = BatchWritePartialError {
-        report: partial_report,
-        source: TaosError::Invalid("e2e".into()),
-    }
-    .into();
+    let mapped: TaosError =
+        BatchWritePartialError { report: partial_report, source: TaosError::Invalid("e2e".into()) }
+            .into();
     assert!(mapped.to_string().contains("accepted=3"));
     assert!(mapped.to_string().contains("failed=0"));
 
     // —— BatcherCloseReport：类型 + 4 字段 ——
     hit("type", "BatcherCloseReport");
-    let close_summary = BatcherCloseReport {
-        total_accepted: 5,
-        total_failed: 1,
-        pending: 1,
-        last_flush: complete,
-    };
-    let BatcherCloseReport {
-        total_accepted,
-        total_failed,
-        pending,
-        last_flush,
-    } = close_summary;
+    let close_summary =
+        BatcherCloseReport { total_accepted: 5, total_failed: 1, pending: 1, last_flush: complete };
+    let BatcherCloseReport { total_accepted, total_failed, pending, last_flush } = close_summary;
     hit("field", "BatcherCloseReport::total_accepted");
     assert_eq!(total_accepted, 5);
     hit("field", "BatcherCloseReport::total_failed");
@@ -984,10 +834,8 @@ fn phase_value_types() {
 
     // —— BatcherCloseError：类型 + 2 字段 ——
     hit("type", "BatcherCloseError");
-    let close_error = BatcherCloseError {
-        summary: close_summary,
-        source: TaosError::Unavailable("e2e".into()),
-    };
+    let close_error =
+        BatcherCloseError { summary: close_summary, source: TaosError::Unavailable("e2e".into()) };
     let BatcherCloseError { summary, source } = close_error;
     hit("field", "BatcherCloseError::summary");
     assert_eq!(summary.pending, 1);
@@ -1005,11 +853,7 @@ fn phase_value_types() {
         max_bytes_hint: 1024,
         flush_interval: Duration::from_millis(50),
     };
-    let WriteBatcherConfig {
-        max_rows,
-        max_bytes_hint,
-        flush_interval,
-    } = batcher_config;
+    let WriteBatcherConfig { max_rows, max_bytes_hint, flush_interval } = batcher_config;
     hit("field", "WriteBatcherConfig::max_rows");
     assert_eq!(max_rows, 7);
     hit("field", "WriteBatcherConfig::max_bytes_hint");
@@ -1023,11 +867,7 @@ fn phase_value_types() {
     hit("type", "TaosPoint");
     hit("fn", "TaosPoint::new");
     let point = TaosPoint::new("tag", 1_000_000_000, "1.0", "1.1");
-    let TaosPoint {
-        timestamp_ns,
-        tag_value,
-        values,
-    } = point;
+    let TaosPoint { timestamp_ns, tag_value, values } = point;
     hit("field", "TaosPoint::timestamp_ns");
     assert_eq!(timestamp_ns, 1_000_000_000);
     hit("field", "TaosPoint::tag_value");
@@ -1091,12 +931,7 @@ fn phase_value_types() {
         columns: vec!["c".to_owned()],
         affected_rows: Some(1),
     };
-    let TaosExecResult {
-        code,
-        rows,
-        columns,
-        affected_rows,
-    } = exec_result;
+    let TaosExecResult { code, rows, columns, affected_rows } = exec_result;
     hit("field", "TaosExecResult::code");
     assert_eq!(code, 0);
     hit("field", "TaosExecResult::rows");
@@ -1193,11 +1028,7 @@ fn phase_value_types() {
         build_insert_sql_chunks("ticks", &points, TsPrecision::Ns, 1).expect("分块必须成功");
     assert_eq!(chunks.len(), 2, "每批 1 行");
     assert!(chunks[0].starts_with("INSERT INTO "));
-    assert!(
-        chunks[0].contains(r"'1\'0'"),
-        "单引号必须转义: {}",
-        chunks[0]
-    );
+    assert!(chunks[0].contains(r"'1\'0'"), "单引号必须转义: {}", chunks[0]);
     assert!(chunks[0].contains(r"TAGS ('BTC/USDT')"));
     assert_eq!(
         build_insert_sql_chunks("ticks", &[], TsPrecision::Ns, 1).expect("空输入"),
@@ -1244,10 +1075,7 @@ async fn phase_retry_and_streams() {
     // TaosQueryStream：离线构造与消费（真实服务侧的流在数据面阶段跑）。
     hit("type", "TaosQueryStream");
     hit("fn", "TaosQueryStream::from_rows");
-    let rows = vec![
-        TaosPoint::new("A", 1, "0.1", "0.2"),
-        TaosPoint::new("B", 2, "0.3", "0.4"),
-    ];
+    let rows = vec![TaosPoint::new("A", 1, "0.1", "0.2"), TaosPoint::new("B", 2, "0.3", "0.4")];
     let mut stream = TaosQueryStream::from_rows(rows.clone());
     hit("fn", "TaosQueryStream::remaining_hint");
     assert_eq!(stream.remaining_hint(), 2);
@@ -1331,10 +1159,7 @@ fn phase_config_plane() -> E2EConfigs {
     hit("field", "TaosConfig::precision");
     assert!(
         precision.is_none()
-            || matches!(
-                precision,
-                Some(TsPrecision::Ms | TsPrecision::Us | TsPrecision::Ns)
-            )
+            || matches!(precision, Some(TsPrecision::Ms | TsPrecision::Us | TsPrecision::Ns))
     );
     hit("field", "TaosConfig::transport");
     match transport {
@@ -1366,43 +1191,23 @@ fn phase_config_plane() -> E2EConfigs {
     let scheme = if env_config.tls { "https" } else { "http" };
     hit("fn", "TaosConfig::rest_sql_url");
     let rest_url = env_config.rest_sql_url();
-    assert_eq!(
-        rest_url,
-        format!(
-            "{scheme}://{}:{}/rest/sql",
-            env_config.host, env_config.port
-        )
-    );
+    assert_eq!(rest_url, format!("{scheme}://{}:{}/rest/sql", env_config.host, env_config.port));
     hit("fn", "TaosConfig::rest_sql_url_for");
     assert_eq!(
         env_config.rest_sql_url_for("other.example"),
         format!("{scheme}://other.example:{}/rest/sql", env_config.port)
     );
     hit("fn", "TaosConfig::rest_sql_db_url");
-    assert!(env_config
-        .rest_sql_db_url()
-        .ends_with(&format!("/{}", env_config.database)));
+    assert!(env_config.rest_sql_db_url().ends_with(&format!("/{}", env_config.database)));
     hit("fn", "TaosConfig::rest_sql_endpoint");
     let rest_endpoint = env_config.rest_sql_endpoint().expect("REST 端点必须合法");
     assert_eq!(rest_endpoint.as_str(), rest_url);
     let ws_scheme = if env_config.tls { "wss" } else { "ws" };
     hit("fn", "TaosConfig::native_ws_url");
     let ws_url = env_config.native_ws_url();
-    assert_eq!(
-        ws_url,
-        format!(
-            "{ws_scheme}://{}:{}/rest/ws",
-            env_config.host, env_config.port
-        )
-    );
+    assert_eq!(ws_url, format!("{ws_scheme}://{}:{}/rest/ws", env_config.host, env_config.port));
     hit("fn", "TaosConfig::native_ws_endpoint");
-    assert_eq!(
-        env_config
-            .native_ws_endpoint()
-            .expect("WS 端点必须合法")
-            .as_str(),
-        ws_url
-    );
+    assert_eq!(env_config.native_ws_endpoint().expect("WS 端点必须合法").as_str(), ws_url);
     hit("fn", "TaosConfig::endpoint_hosts");
     assert_eq!(
         env_config.endpoint_hosts().first().map(String::as_str),
@@ -1443,9 +1248,8 @@ fn phase_config_plane() -> E2EConfigs {
     let defaults = TaosConfigBuilder::new().build().expect("默认值必须合法");
     assert_eq!(defaults.host, DEFAULT_HOST);
     hit("fn", "TaosConfigBuilder::from_config");
-    let seeded = TaosConfigBuilder::from_config(env_config.clone())
-        .build()
-        .expect("从既有配置出发必须合法");
+    let seeded =
+        TaosConfigBuilder::from_config(env_config.clone()).build().expect("从既有配置出发必须合法");
     assert_eq!(seeded.port, env_config.port);
 
     hit("fn", "TaosConfig::builder");
@@ -1504,10 +1308,7 @@ fn phase_config_plane() -> E2EConfigs {
     assert_eq!(built.precision, Some(TsPrecision::Ns));
     assert!(built.tls);
     assert_eq!(built.tls_ca_file.as_deref(), Some(ca.as_path()));
-    assert!(
-        !format!("{built:?}").contains("e2e-secret"),
-        "Debug 不得回显密码"
-    );
+    assert!(!format!("{built:?}").contains("e2e-secret"), "Debug 不得回显密码");
     assert!(TaosConfigBuilder::new().host("").build().is_err());
 
     // —— 显式双传输配置 ——
@@ -1522,11 +1323,7 @@ fn phase_config_plane() -> E2EConfigs {
         .ok()
         .and_then(|value| value.trim().parse::<u16>().ok())
         .unwrap_or(DEFAULT_PORT);
-    let native_tcp_port = if env_port == adapter_port {
-        6030
-    } else {
-        env_port
-    };
+    let native_tcp_port = if env_port == adapter_port { 6030 } else { env_port };
 
     let mut native = env_config.clone();
     native.transport = TransportMode::NativeWs;
@@ -1544,21 +1341,13 @@ fn phase_config_plane() -> E2EConfigs {
     hit("fn", "validate_mode");
     validate_mode(&native).expect("NativeWs 模式必须通过");
     validate_mode(&rest).expect("Rest 模式必须通过");
-    let invalid = TaosConfig {
-        max_in_flight: 0,
-        ..native.clone()
-    };
+    let invalid = TaosConfig { max_in_flight: 0, ..native.clone() };
     assert!(validate_mode(&invalid).is_err(), "非法配置必须被拒绝");
 
     std::fs::remove_dir_all(&dir).expect("清理临时目录必须成功");
     assert!(!dir.exists(), "清理后临时目录不得残留");
 
-    E2EConfigs {
-        env: env_config,
-        native,
-        rest,
-        native_tcp_port,
-    }
+    E2EConfigs { env: env_config, native, rest, native_tcp_port }
 }
 
 /// 阶段 5：离线池（不建连，只校验配置与本地状态机）。
@@ -1570,11 +1359,7 @@ async fn phase_offline_pool(env_config: &TaosConfig) {
     hit("fn", "TaosPool::config");
     assert_eq!(offline.config().host, env_config.host);
     hit("fn", "TaosPool::precision");
-    assert_eq!(
-        offline.precision(),
-        TsPrecision::Ms,
-        "未连接时精度回退为 Ms"
-    );
+    assert_eq!(offline.precision(), TsPrecision::Ms, "未连接时精度回退为 Ms");
     hit("fn", "TaosPool::stats");
     hit("type", "TaosPoolStats");
     let TaosPoolStats { in_flight, closed } = offline.stats();
@@ -1595,11 +1380,7 @@ async fn phase_offline_pool(env_config: &TaosConfig) {
     hit("type", "TaosClient");
     assert!(!alias.is_closed(), "别名与池共享同一状态");
     // fail-closed：非法配置必须在构造处被拒绝。
-    assert!(TaosPool::new(TaosConfig {
-        max_in_flight: 0,
-        ..env_config.clone()
-    })
-    .is_err());
+    assert!(TaosPool::new(TaosConfig { max_in_flight: 0, ..env_config.clone() }).is_err());
     hit("fn", "TaosPool::close");
     offline.close().await.expect("离线池 close 必须成功");
     assert!(offline.is_closed());
@@ -1620,18 +1401,13 @@ async fn drop_stable(pool: &TaosPool, stable: &str) -> TaosResult<()> {
             pool.exec(&format!("DROP TABLE IF EXISTS `{name}`")).await?;
         }
     }
-    pool.exec(&format!("DROP STABLE IF EXISTS `{stable}`"))
-        .await?;
+    pool.exec(&format!("DROP STABLE IF EXISTS `{stable}`")).await?;
     let remaining = pool
         .query(&format!(
             "SELECT count(*) FROM information_schema.ins_tables WHERE stable_name='{stable}'"
         ))
         .await?;
-    let count = remaining
-        .rows
-        .first()
-        .and_then(|row| row.first())
-        .map(String::as_str);
+    let count = remaining.rows.first().and_then(|row| row.first()).map(String::as_str);
     if count != Some("0") {
         return Err(TaosError::Unavailable(format!(
             "清理后仍有残留：stable={stable} count={count:?}"
@@ -1701,27 +1477,16 @@ async fn data_plane(
     // write_batch_chunked / write_batch_chunked_report / write_batch_chunked_outcome /
     // write_batch_idempotent，合计 2+1+1+1+2+1+1 = 9 行。
     hit("fn", "TaosPool::write_batch");
-    pool.write_batch(stable, &make(0, 2))
-        .await
-        .expect("write_batch 必须成功");
+    pool.write_batch(stable, &make(0, 2)).await.expect("write_batch 必须成功");
 
     hit("fn", "TaosPool::write_series");
-    pool.write_series(stable, &make(10, 1))
-        .await
-        .expect("write_series 必须成功");
+    pool.write_series(stable, &make(10, 1)).await.expect("write_series 必须成功");
 
     hit("fn", "TaosPool::write_batch_report");
-    let report = pool
-        .write_batch_report(stable, &make(20, 1))
-        .await
-        .expect("write_batch_report 必须成功");
+    let report =
+        pool.write_batch_report(stable, &make(20, 1)).await.expect("write_batch_report 必须成功");
     hit("type", "BatchWriteReport");
-    let BatchWriteReport {
-        accepted,
-        failed,
-        chunks_ok,
-        chunks_total,
-    } = report;
+    let BatchWriteReport { accepted, failed, chunks_ok, chunks_total } = report;
     hit("field", "BatchWriteReport::accepted");
     assert_eq!(accepted, 1);
     hit("field", "BatchWriteReport::failed");
@@ -1732,9 +1497,7 @@ async fn data_plane(
     assert_eq!(chunks_total, 1);
 
     hit("fn", "TaosPool::write_batch_chunked");
-    pool.write_batch_chunked(stable, &make(30, 1), 1)
-        .await
-        .expect("write_batch_chunked 必须成功");
+    pool.write_batch_chunked(stable, &make(30, 1), 1).await.expect("write_batch_chunked 必须成功");
 
     hit("fn", "TaosPool::write_batch_chunked_report");
     let chunked = pool
@@ -1752,10 +1515,8 @@ async fn data_plane(
     assert!(outcome.is_complete());
 
     hit("fn", "TaosPool::write_batch_idempotent");
-    let idempotent = pool
-        .write_batch_idempotent(stable, &make(60, 1))
-        .await
-        .expect("幂等写必须成功");
+    let idempotent =
+        pool.write_batch_idempotent(stable, &make(60, 1)).await.expect("幂等写必须成功");
     assert_eq!(idempotent.accepted, 1);
 
     // 失败路径：非法 chunk 行数 → 结构化部分成功错误（真实调用，accepted=0）。
@@ -1764,10 +1525,7 @@ async fn data_plane(
         .await
         .expect_err("max_rows=0 必须被拒绝");
     hit("type", "BatchWritePartialError");
-    let BatchWritePartialError {
-        report: partial_report,
-        source,
-    } = partial;
+    let BatchWritePartialError { report: partial_report, source } = partial;
     hit("field", "BatchWritePartialError::report");
     assert_eq!(partial_report.accepted, 0);
     hit("field", "BatchWritePartialError::source");
@@ -1775,17 +1533,10 @@ async fn data_plane(
 
     // —— 查询：三种读路径 + 行内容 ——
     hit("fn", "TaosPool::query_series");
-    let rows = pool
-        .query_series(stable, base_ts - 1, upper)
-        .await
-        .expect("query_series 必须成功");
+    let rows = pool.query_series(stable, base_ts - 1, upper).await.expect("query_series 必须成功");
     assert_eq!(rows.len(), 9, "七条写入路径合计 9 行");
     hit("type", "TaosPoint");
-    let TaosPoint {
-        timestamp_ns,
-        tag_value,
-        values,
-    } = rows[0].clone();
+    let TaosPoint { timestamp_ns, tag_value, values } = rows[0].clone();
     hit("field", "TaosPoint::timestamp_ns");
     assert_eq!(timestamp_ns, base_ts);
     hit("field", "TaosPoint::tag_value");
@@ -1794,10 +1545,8 @@ async fn data_plane(
     assert_eq!(values.len(), 2);
 
     hit("fn", "TaosPool::exec");
-    let counted = pool
-        .exec(&format!("SELECT count(*) FROM `{stable}`"))
-        .await
-        .expect("exec 必须成功");
+    let counted =
+        pool.exec(&format!("SELECT count(*) FROM `{stable}`")).await.expect("exec 必须成功");
     hit("fn", "TaosPool::exec_metric");
     let metrics_stable = format!("{stable}_metrics");
     pool.exec(
@@ -1818,26 +1567,13 @@ async fn data_plane(
     })
     .await
     .expect("exec_metric 必须成功");
-    let _ = pool
-        .exec(&format!("DROP STABLE IF EXISTS `{metrics_stable}`"))
-        .await;
+    let _ = pool.exec(&format!("DROP STABLE IF EXISTS `{metrics_stable}`")).await;
     hit("type", "TaosExecResult");
-    let TaosExecResult {
-        code,
-        rows: exec_rows,
-        columns,
-        affected_rows,
-    } = counted;
+    let TaosExecResult { code, rows: exec_rows, columns, affected_rows } = counted;
     hit("field", "TaosExecResult::code");
     assert_eq!(code, 0);
     hit("field", "TaosExecResult::rows");
-    assert_eq!(
-        exec_rows
-            .first()
-            .and_then(|row| row.first())
-            .map(String::as_str),
-        Some("9")
-    );
+    assert_eq!(exec_rows.first().and_then(|row| row.first()).map(String::as_str), Some("9"));
     hit("field", "TaosExecResult::columns");
     assert_ne!(columns, Vec::<String>::new());
     hit("field", "TaosExecResult::affected_rows");
@@ -1845,9 +1581,7 @@ async fn data_plane(
 
     hit("fn", "TaosPool::query");
     let queried = pool
-        .query(&format!(
-            "SELECT ts, bid, ask, symbol FROM `{stable}` ORDER BY ts ASC"
-        ))
+        .query(&format!("SELECT ts, bid, ask, symbol FROM `{stable}` ORDER BY ts ASC"))
         .await
         .expect("query 必须成功");
     assert_eq!(queried.rows.len(), 9);
@@ -1875,9 +1609,7 @@ async fn data_plane(
     hit("fn", "TaosQueryStream::chunk_hint");
     assert_eq!(chunked_stream.chunk_hint(), 3);
     assert!(
-        pool.query_series_stream_chunked(stable, base_ts - 1, upper, 0)
-            .await
-            .is_err(),
+        pool.query_series_stream_chunked(stable, base_ts - 1, upper, 0).await.is_err(),
         "chunk_hint=0 必须被拒绝"
     );
 
@@ -1901,29 +1633,16 @@ async fn data_plane(
     hit("field", "SeriesQueryOutcome::table");
     assert_eq!(outcomes[0].table, stable);
     hit("field", "SeriesQueryOutcome::result");
+    assert_eq!(outcomes[0].result.as_ref().expect("批量读首项必须成功").len(), 9);
     assert_eq!(
-        outcomes[0]
-            .result
-            .as_ref()
-            .expect("批量读首项必须成功")
-            .len(),
-        9
-    );
-    assert_eq!(
-        outcomes[1]
-            .result
-            .as_ref()
-            .expect("批量读次项必须成功")
-            .len(),
+        outcomes[1].result.as_ref().expect("批量读次项必须成功").len(),
         2,
         "窄区间只含 offset 0/1 两行"
     );
 
     hit("fn", "TaosPool::query_stable_series");
-    let groups = pool
-        .query_stable_series(stable, base_ts - 1, upper)
-        .await
-        .expect("超级表批量读必须成功");
+    let groups =
+        pool.query_stable_series(stable, base_ts - 1, upper).await.expect("超级表批量读必须成功");
     hit("type", "StableSeriesGroup");
     assert_eq!(groups.len(), 1, "单 tag 只有一个子表分组");
     hit("field", "StableSeriesGroup::table");
@@ -1938,14 +1657,10 @@ async fn data_plane(
     // 故障注入点：此刻超级表与子表都已存在、数据已写入，但正常收尾尚未执行。
     maybe_inject_fault("after-write");
 
-    drop_stable(pool, stable)
-        .await
-        .expect("收尾清理必须成功且无残留");
+    drop_stable(pool, stable).await.expect("收尾清理必须成功且无残留");
     // 清理后同一区间必须查不到任何行（缺表 → 空集，而非报错）。
     assert_eq!(
-        pool.query_series(stable, base_ts - 1, upper)
-            .await
-            .expect("清理后查询必须为空集"),
+        pool.query_series(stable, base_ts - 1, upper).await.expect("清理后查询必须为空集"),
         Vec::new()
     );
     9
@@ -1966,26 +1681,14 @@ async fn phase_rest_transport(configs: &E2EConfigs, registry: &ResourceRegistry)
     hit("fn", "TaosPool::health_check");
     let health = pool.health_check().await.expect("健康检查信封");
     hit("type", "TaosHealth");
-    let TaosHealth {
-        ready,
-        precision,
-        server_version,
-        stats,
-        metrics,
-        detail,
-    } = health.clone();
+    let TaosHealth { ready, precision, server_version, stats, metrics, detail } = health.clone();
     hit("field", "TaosHealth::ready");
     assert!(ready, "{health:?}");
     hit("field", "TaosHealth::precision");
-    assert!(matches!(
-        precision,
-        TsPrecision::Ms | TsPrecision::Us | TsPrecision::Ns
-    ));
+    assert!(matches!(precision, TsPrecision::Ms | TsPrecision::Us | TsPrecision::Ns));
     hit("field", "TaosHealth::server_version");
     assert!(
-        server_version
-            .as_deref()
-            .is_some_and(|value| !value.is_empty()),
+        server_version.as_deref().is_some_and(|value| !value.is_empty()),
         "health_check 必须返回服务端版本"
     );
     hit("field", "TaosHealth::stats");
@@ -2004,10 +1707,7 @@ async fn phase_rest_transport(configs: &E2EConfigs, registry: &ResourceRegistry)
     assert_eq!(alias.config().transport, TransportMode::Rest);
 
     hit("fn", "TaosPool::precision");
-    assert!(matches!(
-        pool.precision(),
-        TsPrecision::Ms | TsPrecision::Us | TsPrecision::Ns
-    ));
+    assert!(matches!(pool.precision(), TsPrecision::Ms | TsPrecision::Us | TsPrecision::Ns));
 
     // 真实运行期快照：14 个计数字段逐条读出，并用 total_events 做交叉核对。
     hit("fn", "TaosPool::metrics");
@@ -2086,9 +1786,7 @@ async fn phase_rest_transport(configs: &E2EConfigs, registry: &ResourceRegistry)
     // 缺表查询 → 空集（`is_not_found` 类型化判定，不做文案匹配）。
     hit("fn", "TaosPool::query_series");
     assert_eq!(
-        pool.query_series(&unique_name("taosx_e2e_absent"), 0, 1)
-            .await
-            .expect("缺表必须为空集"),
+        pool.query_series(&unique_name("taosx_e2e_absent"), 0, 1).await.expect("缺表必须为空集"),
         Vec::new()
     );
 
@@ -2117,15 +1815,9 @@ fn assert_ws_rows(result: &WsQueryResult) {
     hit("field", "WsQueryResult::fields_types");
     assert_eq!(result.fields_types, vec![5, 8]);
     hit("field", "WsQueryResult::precision");
-    assert!(matches!(
-        result.precision,
-        TsPrecision::Ms | TsPrecision::Us | TsPrecision::Ns
-    ));
+    assert!(matches!(result.precision, TsPrecision::Ms | TsPrecision::Us | TsPrecision::Ns));
     hit("field", "WsQueryResult::rows");
-    assert_eq!(
-        result.rows,
-        vec![vec![WsValue::Int(1), WsValue::Text("e2e".into())]]
-    );
+    assert_eq!(result.rows, vec![vec![WsValue::Int(1), WsValue::Text("e2e".into())]]);
 }
 
 /// 解析 `exec_sql_ws` 返回的 `query` 元数据帧并断言其结构。
@@ -2137,43 +1829,27 @@ fn assert_ws_rows(result: &WsQueryResult) {
 fn assert_ws_query_metadata(frame: &str, expected_columns: usize) {
     let metadata: serde_json::Value = serde_json::from_str(frame)
         .unwrap_or_else(|error| panic!("WS query 元数据帧必须是合法 JSON：{error}"));
-    assert_eq!(
-        metadata["code"].as_i64(),
-        Some(0),
-        "WS query 元数据帧 code 必须为 0"
-    );
-    let field_names = metadata["fields_names"]
-        .as_array()
-        .expect("WS query 元数据帧必须含 fields_names 数组");
+    assert_eq!(metadata["code"].as_i64(), Some(0), "WS query 元数据帧 code 必须为 0");
+    let field_names =
+        metadata["fields_names"].as_array().expect("WS query 元数据帧必须含 fields_names 数组");
     assert!(
         !field_names.is_empty() && field_names.len() == expected_columns,
         "fields_names 列数必须为 {expected_columns}，实际 {}",
         field_names.len()
     );
     assert!(
-        field_names
-            .iter()
-            .all(|name| name.as_str().is_some_and(|name| !name.trim().is_empty())),
+        field_names.iter().all(|name| name.as_str().is_some_and(|name| !name.trim().is_empty())),
         "fields_names 每项必须是非空字符串"
     );
-    let field_types = metadata["fields_types"]
-        .as_array()
-        .expect("WS query 元数据帧必须含 fields_types 数组");
-    assert_eq!(
-        field_types.len(),
-        field_names.len(),
-        "fields_types 必须与 fields_names 等长"
-    );
-    let data = metadata["data"]
-        .as_array()
-        .expect("原入口必须返回 data 数组");
+    let field_types =
+        metadata["fields_types"].as_array().expect("WS query 元数据帧必须含 fields_types 数组");
+    assert_eq!(field_types.len(), field_names.len(), "fields_types 必须与 fields_names 等长");
+    let data = metadata["data"].as_array().expect("原入口必须返回 data 数组");
     assert_eq!(data.len(), 1, "SERVER_VERSION 必须返回一行");
     let row = data[0].as_array().expect("每行必须是数组");
     assert_eq!(row.len(), expected_columns);
     assert!(
-        row[0]
-            .as_str()
-            .is_some_and(|version| !version.trim().is_empty()),
+        row[0].as_str().is_some_and(|version| !version.trim().is_empty()),
         "SERVER_VERSION 必须返回非空版本字符串"
     );
 }
@@ -2182,21 +1858,17 @@ fn assert_ws_query_metadata(frame: &str, expected_columns: usize) {
 async fn phase_native_transport(configs: &E2EConfigs, registry: &ResourceRegistry) {
     // 原生 TCP 端口可达性（env 事实端口；不发送协议帧）。
     hit("fn", "probe_native_tcp");
-    probe_native_tcp(&configs.native, configs.native_tcp_port)
-        .await
-        .unwrap_or_else(|error| {
-            panic!(
-                "原生端口 {}:{} 不可达（检查 tdengine 服务）: {error}",
-                configs.native.host, configs.native_tcp_port
-            )
-        });
+    probe_native_tcp(&configs.native, configs.native_tcp_port).await.unwrap_or_else(|error| {
+        panic!(
+            "原生端口 {}:{} 不可达（检查 tdengine 服务）: {error}",
+            configs.native.host, configs.native_tcp_port
+        )
+    });
     assert!(probe_native_tcp(&configs.native, 0).await.is_err());
 
     // 自由函数握手探测（与 `TaosPool::connect` 内部复用同一路径）。
     hit("fn", "connect_native_ws");
-    connect_native_ws(&configs.native)
-        .await
-        .expect("WS 握手探测必须成功");
+    connect_native_ws(&configs.native).await.expect("WS 握手探测必须成功");
     assert!(
         connect_native_ws(&configs.rest).await.is_err(),
         "Rest 模式必须被 connect_native_ws 拒绝"
@@ -2217,10 +1889,7 @@ async fn phase_native_transport(configs: &E2EConfigs, registry: &ResourceRegistr
     assert!(native_health.ready, "{native_health:?}");
     hit("fn", "TaosHealth::is_ready");
     assert!(native_health.is_ready());
-    assert!(matches!(
-        native_health.precision,
-        TsPrecision::Ms | TsPrecision::Us | TsPrecision::Ns
-    ));
+    assert!(matches!(native_health.precision, TsPrecision::Ms | TsPrecision::Us | TsPrecision::Ns));
 
     // WS 短会话：池方法与自由函数各一次，均要求返回 `query` 元数据帧
     // （`SELECT SERVER_VERSION()` 恰一列）。
@@ -2239,10 +1908,8 @@ async fn phase_native_transport(configs: &E2EConfigs, registry: &ResourceRegistr
 
     // 完整结果读取：池方法与自由函数各一次，常量查询的结果可精确断言。
     hit("fn", "TaosPool::exec_sql_ws_rows");
-    let pool_rows = pool
-        .exec_sql_ws_rows("SELECT 1, 'e2e'")
-        .await
-        .expect("WS 完整结果读取必须成功");
+    let pool_rows =
+        pool.exec_sql_ws_rows("SELECT 1, 'e2e'").await.expect("WS 完整结果读取必须成功");
     assert_ws_rows(&pool_rows);
     hit("fn", "exec_sql_ws_rows");
     let free_rows = exec_sql_ws_rows(&configs.native, "SELECT 1, 'e2e'")
@@ -2294,9 +1961,7 @@ async fn phase_connect_from_env(configs: &E2EConfigs) {
 
 /// 阶段 9：`WriteBatcher` 的有界刷写与关闭语义。
 async fn phase_write_batcher(configs: &E2EConfigs, registry: &ResourceRegistry) {
-    let pool = TaosPool::connect(configs.rest.clone())
-        .await
-        .expect("batcher 用池建连必须成功");
+    let pool = TaosPool::connect(configs.rest.clone()).await.expect("batcher 用池建连必须成功");
     let stable = unique_name("taosx_e2e_batcher");
     let tag = unique_tag();
     let base_ts = aligned_now_ns();
@@ -2317,10 +1982,7 @@ async fn phase_write_batcher(configs: &E2EConfigs, registry: &ResourceRegistry) 
     );
 
     hit("fn", "WriteBatcher::push");
-    batcher
-        .push(TaosPoint::new(&tag, base_ts, "1.0", "1.1"))
-        .await
-        .expect("push 必须成功");
+    batcher.push(TaosPoint::new(&tag, base_ts, "1.0", "1.1")).await.expect("push 必须成功");
     hit("fn", "WriteBatcher::push");
     batcher
         .push(TaosPoint::new(&tag, base_ts + 1_000_000_000, "1.2", "1.3"))
@@ -2341,12 +2003,7 @@ async fn phase_write_batcher(configs: &E2EConfigs, registry: &ResourceRegistry) 
 
     hit("fn", "WriteBatcher::close_report");
     let summary = batcher.close_report().await;
-    let BatcherCloseReport {
-        total_accepted,
-        total_failed,
-        pending,
-        last_flush,
-    } = summary;
+    let BatcherCloseReport { total_accepted, total_failed, pending, last_flush } = summary;
     hit("field", "BatcherCloseReport::total_accepted");
     assert_eq!(total_accepted, 2);
     hit("field", "BatcherCloseReport::total_failed");
@@ -2361,9 +2018,7 @@ async fn phase_write_batcher(configs: &E2EConfigs, registry: &ResourceRegistry) 
     assert_eq!(closed.accepted, 0, "缓冲区已空");
     assert!(
         matches!(
-            batcher
-                .push(TaosPoint::new(&tag, base_ts + 2_000_000_000, "1", "2"))
-                .await,
+            batcher.push(TaosPoint::new(&tag, base_ts + 2_000_000_000, "1", "2")).await,
             Err(TaosError::Closed(_))
         ),
         "关闭后 push 必须被拒绝"
@@ -2371,15 +2026,9 @@ async fn phase_write_batcher(configs: &E2EConfigs, registry: &ResourceRegistry) 
 
     // 无 pending 时的门禁：take/ack 都必须 fail-closed。
     hit("fn", "WriteBatcher::take_pending");
-    assert!(matches!(
-        batcher.take_pending().await,
-        Err(TaosError::Invalid(_))
-    ));
+    assert!(matches!(batcher.take_pending().await, Err(TaosError::Invalid(_))));
     hit("fn", "WriteBatcher::ack_pending");
-    assert!(matches!(
-        batcher.ack_pending().await,
-        Err(TaosError::Invalid(_))
-    ));
+    assert!(matches!(batcher.ack_pending().await, Err(TaosError::Invalid(_))));
 
     // 已刷写 2 行原样可查。
     hit("fn", "TaosPool::query_series");
@@ -2394,18 +2043,15 @@ async fn phase_write_batcher(configs: &E2EConfigs, registry: &ResourceRegistry) 
     // 故障注入点：batcher 的超级表已建、数据已刷写，正常收尾尚未执行。
     maybe_inject_fault("after-batcher-flush");
 
-    drop_stable(&pool, &stable)
-        .await
-        .expect("收尾清理必须成功且无残留");
+    drop_stable(&pool, &stable).await.expect("收尾清理必须成功且无残留");
     hit("fn", "TaosPool::close");
     pool.close().await.expect("close 必须成功");
 }
 
 /// 阶段 10：`ReadBatcher` 的合并窗口、显式 flush 与关闭语义。
 async fn phase_read_batcher(configs: &E2EConfigs, registry: &ResourceRegistry) {
-    let pool = TaosPool::connect(configs.rest.clone())
-        .await
-        .expect("read batcher 用池建连必须成功");
+    let pool =
+        TaosPool::connect(configs.rest.clone()).await.expect("read batcher 用池建连必须成功");
     let stable = unique_name("taosx_e2e_readbatcher");
     let tag = unique_tag();
     let base_ts = aligned_now_ns();
@@ -2422,10 +2068,7 @@ async fn phase_read_batcher(configs: &E2EConfigs, registry: &ResourceRegistry) {
     .expect("写入必须成功");
 
     hit("type", "ReadBatcherConfig");
-    let config = ReadBatcherConfig {
-        max_requests: 8,
-        flush_interval: Duration::from_millis(50),
-    };
+    let config = ReadBatcherConfig { max_requests: 8, flush_interval: Duration::from_millis(50) };
     hit("field", "ReadBatcherConfig::max_requests");
     assert_eq!(config.max_requests, 8);
     hit("field", "ReadBatcherConfig::flush_interval");
@@ -2453,11 +2096,7 @@ async fn phase_read_batcher(configs: &E2EConfigs, registry: &ResourceRegistry) {
     hit("fn", "ReadBatcher::flush");
     let report = batcher.flush().await.expect("flush 必须成功");
     hit("type", "ReadBatchReport");
-    let ReadBatchReport {
-        requests,
-        ok,
-        failed,
-    } = report;
+    let ReadBatchReport { requests, ok, failed } = report;
     hit("field", "ReadBatchReport::requests");
     assert_eq!(requests, 0, "队列已空时 flush 无下发");
     hit("field", "ReadBatchReport::ok");
@@ -2469,16 +2108,11 @@ async fn phase_read_batcher(configs: &E2EConfigs, registry: &ResourceRegistry) {
     let closed = batcher.close().await.expect("close 必须成功");
     assert_eq!(closed.requests, 0);
     assert!(
-        matches!(
-            batcher.query(&stable, base_ts - 1, base_ts + 1).await,
-            Err(TaosError::Closed(_))
-        ),
+        matches!(batcher.query(&stable, base_ts - 1, base_ts + 1).await, Err(TaosError::Closed(_))),
         "关闭后 query 必须被拒绝"
     );
 
-    drop_stable(&pool, &stable)
-        .await
-        .expect("收尾清理必须成功且无残留");
+    drop_stable(&pool, &stable).await.expect("收尾清理必须成功且无残留");
     hit("fn", "TaosPool::close");
     pool.close().await.expect("close 必须成功");
 }

@@ -195,9 +195,7 @@ async fn ws_probe_totals_counts_failed_probe() {
         acquire_timeout: Duration::from_millis(300),
         ..TaosConfig::default()
     };
-    let error = connect_native_ws(&config)
-        .await
-        .expect_err("不可达地址的 WS 握手必须失败");
+    let error = connect_native_ws(&config).await.expect_err("不可达地址的 WS 握手必须失败");
     assert!(error.is_retryable(), "{error:?}");
 
     let (ok_after, err_after) = ws_probe_totals();
@@ -214,10 +212,7 @@ fn defaults_and_helpers_behave() {
     assert_eq!(RetryPolicy::for_read().max_attempts, 3);
     assert_eq!(RetryPolicy::for_idempotent_write().max_attempts, 3);
     assert_eq!(TransportMode::parse("rest"), Some(TransportMode::Rest));
-    assert_eq!(
-        TransportMode::parse("native"),
-        Some(TransportMode::NativeWs)
-    );
+    assert_eq!(TransportMode::parse("native"), Some(TransportMode::NativeWs));
     assert_eq!(TsPrecision::parse("ms"), Some(TsPrecision::Ms));
     assert_eq!(TsPrecision::parse("us"), Some(TsPrecision::Us));
     assert_eq!(TsPrecision::parse("ns"), Some(TsPrecision::Ns));

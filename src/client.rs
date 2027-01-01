@@ -50,11 +50,7 @@ const IN_FLIGHT_MASK: usize = !CLOSED_BIT;
 
 /// CA 文件读取失败 → 配置错误（同步/异步路径共用消息）。
 fn tls_ca_read_error(path: &std::path::Path, error: &std::io::Error) -> TaosError {
-    TaosError::Config(format!(
-        "无法读取 TLS CA `{}`（{}）",
-        path.display(),
-        error.kind()
-    ))
+    TaosError::Config(format!("无法读取 TLS CA `{}`（{}）", path.display(), error.kind()))
 }
 
 /// HTTP 客户端唯一装配点（同步/异步构建路径共享，W-1）；`ca_pem` 为已读取的 CA 内容。
@@ -71,9 +67,7 @@ fn assemble_http_client(
             .map_err(|error| TaosError::Config(format!("TLS CA 不是合法 PEM（{error}）")))?;
         builder = builder.add_root_certificate(certificate);
     }
-    builder
-        .build()
-        .map_err(|error| TaosError::Config(format!("HTTP 客户端构建失败（{error}）")))
+    builder.build().map_err(|error| TaosError::Config(format!("HTTP 客户端构建失败（{error}）")))
 }
 
 /// 构建 HTTP 客户端（同步路径：`std::fs` 读 CA，供 [`TaosPool::new`] 使用）。
@@ -192,10 +186,7 @@ mod tests {
                     body.len()
                 ),
             };
-            stream
-                .write_all(response.as_bytes())
-                .await
-                .expect("write response");
+            stream.write_all(response.as_bytes()).await.expect("write response");
         });
         port
     }
@@ -213,10 +204,7 @@ mod tests {
                     "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
                     body.len()
                 );
-                stream
-                    .write_all(response.as_bytes())
-                    .await
-                    .expect("write response");
+                stream.write_all(response.as_bytes()).await.expect("write response");
             }
         });
         port
@@ -269,9 +257,8 @@ mod tests {
 
     #[test]
     fn insert_sql_chunks_partition_and_escape() {
-        let points: Vec<TaosPoint> = (0..5)
-            .map(|index| sample_point("BTC", index * 1_000_000))
-            .collect();
+        let points: Vec<TaosPoint> =
+            (0..5).map(|index| sample_point("BTC", index * 1_000_000)).collect();
         let chunks = build_insert_sql_chunks("ticks", &points, TsPrecision::Ms, 2).expect("分块");
         assert_eq!(chunks.len(), 3, "2+2+1");
         for chunk in &chunks {
@@ -304,9 +291,8 @@ mod tests {
     #[test]
     fn insert_sql_escapes_quotes_and_backslashes() {
         let point = TaosPoint::new("A'B", 1, "1'0", "2\\0");
-        let sql = build_insert_sql_chunks("ticks", &[point], TsPrecision::Ns, 1)
-            .expect("分块")
-            .remove(0);
+        let sql =
+            build_insert_sql_chunks("ticks", &[point], TsPrecision::Ns, 1).expect("分块").remove(0);
         assert!(sql.contains(r"TAGS ('A\'B')"), "{sql}");
         assert!(sql.contains(r"'1\'0'"), "{sql}");
         assert!(sql.contains(r"'2\\0'"), "{sql}");
@@ -321,14 +307,8 @@ mod tests {
         let error =
             build_insert_sql_chunks("ticks", &[point], TsPrecision::Ms, 1).expect_err("必须拒绝");
         assert!(matches!(error, TaosError::Invalid(_)), "{error:?}");
-        assert_eq!(
-            encode_timestamp(1_500_000_000, TsPrecision::Ms).expect("对齐"),
-            1500
-        );
-        assert_eq!(
-            encode_timestamp(1_500_000, TsPrecision::Us).expect("对齐"),
-            1500
-        );
+        assert_eq!(encode_timestamp(1_500_000_000, TsPrecision::Ms).expect("对齐"), 1500);
+        assert_eq!(encode_timestamp(1_500_000, TsPrecision::Us).expect("对齐"), 1500);
         let error = encode_timestamp(1_500, TsPrecision::Us).expect_err("未对齐必须拒绝");
         assert!(
             matches!(error, TaosError::Invalid(_)) && error.to_string().contains("无法无损表示"),
@@ -400,10 +380,7 @@ mod tests {
     fn parse_rfc3339_and_numeric_timestamps() {
         let ns = parse_ts_cell("2026-07-21T17:12:39.582758368Z", TsPrecision::Ns).expect("RFC3339");
         assert!(ns > 0);
-        assert_eq!(
-            parse_ts_cell("1000", TsPrecision::Ms).expect("数值"),
-            1_000_000_000
-        );
+        assert_eq!(parse_ts_cell("1000", TsPrecision::Ms).expect("数值"), 1_000_000_000);
         let error = parse_ts_cell("not-a-time", TsPrecision::Ms).expect_err("非法时间戳必须拒绝");
         assert!(
             matches!(error, TaosError::Invalid(_)) && error.to_string().contains("无法解析时间戳"),
@@ -421,11 +398,8 @@ mod tests {
         assert!(!stats.closed);
         assert!(pool.liveness());
         assert!(!pool.is_closed());
-        let error = TaosPool::new(TaosConfig {
-            max_in_flight: 0,
-            ..TaosConfig::default()
-        })
-        .expect_err("max_in_flight=0 必须拒绝");
+        let error = TaosPool::new(TaosConfig { max_in_flight: 0, ..TaosConfig::default() })
+            .expect_err("max_in_flight=0 必须拒绝");
         assert!(matches!(error, TaosError::Config(_)), "{error:?}");
     }
 
@@ -447,10 +421,7 @@ mod tests {
 
         let port = serve_response("200 OK", body, BodyFraming::Chunked).await;
         let pool = pool_with_port(port);
-        assert_eq!(
-            pool.query("SELECT value").await.expect("query").rows.len(),
-            2
-        );
+        assert_eq!(pool.query("SELECT value").await.expect("query").rows.len(), 2);
     }
 
     #[tokio::test]
@@ -475,10 +446,7 @@ mod tests {
             ..TaosConfig::default()
         };
         let pool = TaosPool::new(config).expect("pool");
-        let error = pool
-            .exec("SELECT value")
-            .await
-            .expect_err("行数超出 max_query_rows 必须拒绝");
+        let error = pool.exec("SELECT value").await.expect_err("行数超出 max_query_rows 必须拒绝");
         assert!(
             matches!(error, TaosError::Unavailable(_))
                 && error.to_string().contains("max_query_rows"),
@@ -493,17 +461,10 @@ mod tests {
             ..TaosConfig::default()
         };
         let pool = TaosPool::new(config).expect("pool");
-        assert!(matches!(
-            pool.exec("SELECT 1").await,
-            Err(TaosError::Unavailable(_))
-        ));
+        assert!(matches!(pool.exec("SELECT 1").await, Err(TaosError::Unavailable(_))));
 
-        let port = serve_response(
-            "503 Service Unavailable",
-            "busy",
-            BodyFraming::ContentLength,
-        )
-        .await;
+        let port =
+            serve_response("503 Service Unavailable", "busy", BodyFraming::ContentLength).await;
         let pool = pool_with_port(port);
         let error = pool.exec("SELECT 1").await.expect_err("503");
         assert!(error.is_retryable());
@@ -623,10 +584,7 @@ mod tests {
             ..TaosConfig::default()
         };
         let pool = TaosPool::new(config).expect("pool");
-        let points = vec![
-            sample_point("BTC", 1_000_000),
-            sample_point("ETH", 2_000_000),
-        ];
+        let points = vec![sample_point("BTC", 1_000_000), sample_point("ETH", 2_000_000)];
         let partial = pool
             .write_batch_chunked_outcome("ticks", &points, 1)
             .await
@@ -655,20 +613,12 @@ mod tests {
         let not_found = r#"{"code":9731,"desc":"Table does not exist"}"#;
         let port = serve_response("200 OK", not_found, BodyFraming::ContentLength).await;
         let pool = pool_with_port(port);
-        assert_eq!(
-            pool.query_series("missing_table", 0, 1)
-                .await
-                .expect("缺表应为空"),
-            Vec::new()
-        );
+        assert_eq!(pool.query_series("missing_table", 0, 1).await.expect("缺表应为空"), Vec::new());
 
         let internal = r#"{"code":-1,"desc":"internal driver failure"}"#;
         let port = serve_response("200 OK", internal, BodyFraming::ContentLength).await;
         let pool = pool_with_port(port);
-        let error = pool
-            .query_series("some_table", 0, 1)
-            .await
-            .expect_err("必须传播");
+        let error = pool.query_series("some_table", 0, 1).await.expect_err("必须传播");
         assert!(matches!(error, TaosError::Backend { .. }));
     }
 
@@ -690,17 +640,11 @@ mod tests {
             ..TaosConfig::default()
         };
         let pool = TaosPool::new(config).expect("pool");
-        let points = pool
-            .query_series("ticks", 0, 10_000_000)
-            .await
-            .expect("查询");
+        let points = pool.query_series("ticks", 0, 10_000_000).await.expect("查询");
         assert_eq!(points.len(), 2);
         assert_eq!(points[0].tag_value, "BTC");
         assert_eq!(points[0].timestamp_ns, 1_000_000_000);
-        let error = pool
-            .query_series("ticks", 2, 1)
-            .await
-            .expect_err("start > end 必须拒绝");
+        let error = pool.query_series("ticks", 2, 1).await.expect_err("start > end 必须拒绝");
         assert!(
             matches!(error, TaosError::Invalid(_)) && error.to_string().contains("start > end"),
             "{error:?}"
@@ -733,9 +677,7 @@ mod tests {
             timeout: Duration::from_secs(2),
             ..TaosConfig::default()
         };
-        let error = TaosPool::connect(config)
-            .await
-            .expect_err("精度不一致必须 fail-closed");
+        let error = TaosPool::connect(config).await.expect_err("精度不一致必须 fail-closed");
         assert!(matches!(error, TaosError::Config(_)));
     }
 
@@ -747,25 +689,17 @@ mod tests {
             tls_ca_file: Some(std::path::PathBuf::from("/nonexistent/ca.pem")),
             ..TaosConfig::default()
         };
-        let error = TaosPool::new_async(config)
-            .await
-            .expect_err("不可读 CA 必须失败");
+        let error = TaosPool::new_async(config).await.expect_err("不可读 CA 必须失败");
         assert!(matches!(error, TaosError::Config(_)), "{error:?}");
     }
 
     /// P2-9（C 案）：正文非空时错误消息仍维持占位符，正文只进 debug 日志（标准 §4）。
     #[tokio::test]
     async fn http_error_body_never_enters_message() {
-        let port = serve_response(
-            "401 Unauthorized",
-            "password=leak-me",
-            BodyFraming::ContentLength,
-        )
-        .await;
-        let error = pool_with_port(port)
-            .exec("SELECT 1")
-            .await
-            .expect_err("401 必须报错");
+        let port =
+            serve_response("401 Unauthorized", "password=leak-me", BodyFraming::ContentLength)
+                .await;
+        let error = pool_with_port(port).exec("SELECT 1").await.expect_err("401 必须报错");
         assert!(matches!(error, TaosError::Backend { .. }), "{error:?}");
         assert!(error.to_string().contains("响应正文已省略"), "{error}");
         assert!(!error.to_string().contains("leak-me"), "{error}");
@@ -774,16 +708,9 @@ mod tests {
     /// P2-9（C 案）：正文为空/全空白时同样维持占位符。
     #[tokio::test]
     async fn http_error_blank_body_keeps_placeholder() {
-        let port = serve_response(
-            "500 Internal Server Error",
-            "   ",
-            BodyFraming::ContentLength,
-        )
-        .await;
-        let error = pool_with_port(port)
-            .exec("SELECT 1")
-            .await
-            .expect_err("500 必须报错");
+        let port =
+            serve_response("500 Internal Server Error", "   ", BodyFraming::ContentLength).await;
+        let error = pool_with_port(port).exec("SELECT 1").await.expect_err("500 必须报错");
         assert!(matches!(error, TaosError::Unavailable(_)), "{error:?}");
         assert!(error.to_string().contains("响应正文已省略"), "{error}");
     }
@@ -794,10 +721,7 @@ mod tests {
         let body: &'static str = Box::leak("diagnostic-line ".repeat(50).into_boxed_str());
         let port =
             serve_response("503 Service Unavailable", body, BodyFraming::ContentLength).await;
-        let error = pool_with_port(port)
-            .exec("SELECT 1")
-            .await
-            .expect_err("503 必须报错");
+        let error = pool_with_port(port).exec("SELECT 1").await.expect_err("503 必须报错");
         assert!(error.to_string().contains("响应正文已省略"), "{error}");
         assert!(!error.to_string().contains("diagnostic-line"), "{error}");
     }
@@ -885,18 +809,12 @@ mod tests {
             component: "scheduler".to_owned(),
             source_id: "node_1".to_owned(),
         };
-        let result = pool
-            .exec_metric(&metric)
-            .await
-            .expect("exec_metric 必须成功");
+        let result = pool.exec_metric(&metric).await.expect("exec_metric 必须成功");
         assert_eq!(result.code, 0);
 
         let mut bad = metric;
         bad.value = f64::NAN;
-        let err = pool
-            .exec_metric(&bad)
-            .await
-            .expect_err("NaN 指标必须在发网前拒绝");
+        let err = pool.exec_metric(&bad).await.expect_err("NaN 指标必须在发网前拒绝");
         assert!(matches!(err, TaosError::Invalid(_)));
     }
 }

@@ -72,12 +72,7 @@ pub fn parse_taos_json_nullable(text: &str) -> TaosResult<TaosNullableExecResult
         raw.rows
     };
 
-    Ok(TaosNullableExecResult {
-        code: raw.code,
-        rows,
-        columns,
-        affected_rows,
-    })
+    Ok(TaosNullableExecResult { code: raw.code, rows, columns, affected_rows })
 }
 
 /// 解析 `TDengine` REST JSON 响应（兼容路径：将 `NULL` 单元格映射为空字符串）。
@@ -103,13 +98,8 @@ pub(super) async fn read_response_limited(
     max_bytes: usize,
 ) -> TaosResult<String> {
     let limit = u64::try_from(max_bytes).unwrap_or(u64::MAX);
-    if response
-        .content_length()
-        .is_some_and(|length| length > limit)
-    {
-        return Err(TaosError::Unavailable(format!(
-            "响应超过 max_response_bytes={max_bytes}"
-        )));
+    if response.content_length().is_some_and(|length| length > limit) {
+        return Err(TaosError::Unavailable(format!("响应超过 max_response_bytes={max_bytes}")));
     }
     let mut body = Vec::new();
     while let Some(chunk) = response
@@ -122,9 +112,7 @@ pub(super) async fn read_response_limited(
             .checked_add(chunk.len())
             .ok_or_else(|| TaosError::Unavailable("响应字节数溢出".to_owned()))?;
         if next_len > max_bytes {
-            return Err(TaosError::Unavailable(format!(
-                "响应超过 max_response_bytes={max_bytes}"
-            )));
+            return Err(TaosError::Unavailable(format!("响应超过 max_response_bytes={max_bytes}")));
         }
         body.extend_from_slice(&chunk);
     }
@@ -142,10 +130,7 @@ pub(super) fn validate_decimal_schema(result: &TaosExecResult) -> TaosResult<()>
         }
         let field = row[0].trim();
         let data_type = row[1].trim();
-        let length_ok = row[2]
-            .trim()
-            .parse::<usize>()
-            .is_ok_and(|length| length >= 64);
+        let length_ok = row[2].trim().parse::<usize>().is_ok_and(|length| length >= 64);
         let exact_text = data_type.eq_ignore_ascii_case("NCHAR") && length_ok;
         if field.eq_ignore_ascii_case("bid") {
             bid_ok = exact_text;
@@ -224,18 +209,9 @@ mod tests {
     /// P2-8：锁定 i64/u64 大值经 `json_cell_to_string` 无精度损失。
     #[test]
     fn large_integers_round_trip_without_precision_loss() {
-        assert_eq!(
-            json_cell_to_string(&serde_json::json!(i64::MAX)),
-            "9223372036854775807"
-        );
-        assert_eq!(
-            json_cell_to_string(&serde_json::json!(i64::MIN)),
-            "-9223372036854775808"
-        );
-        assert_eq!(
-            json_cell_to_string(&serde_json::json!(u64::MAX)),
-            "18446744073709551615"
-        );
+        assert_eq!(json_cell_to_string(&serde_json::json!(i64::MAX)), "9223372036854775807");
+        assert_eq!(json_cell_to_string(&serde_json::json!(i64::MIN)), "-9223372036854775808");
+        assert_eq!(json_cell_to_string(&serde_json::json!(u64::MAX)), "18446744073709551615");
     }
 
     /// P2-8：锁定 f64 输出符合 `serde_json` 默认表示（1.5 不产生科学记数法）。
@@ -270,11 +246,7 @@ mod tests {
         assert_eq!(
             strict.rows,
             vec![
-                vec![
-                    None,
-                    Some(String::new()),
-                    Some("9223372036854775807".to_owned()),
-                ],
+                vec![None, Some(String::new()), Some("9223372036854775807".to_owned()),],
                 vec![Some("ok".to_owned()), None, Some("true".to_owned())],
             ]
         );
@@ -283,21 +255,14 @@ mod tests {
         let legacy = parse_taos_json(payload).expect("兼容解析必须成功");
         assert_eq!(
             legacy.rows[0],
-            vec![
-                String::new(),
-                String::new(),
-                "9223372036854775807".to_owned()
-            ]
+            vec![String::new(), String::new(), "9223372036854775807".to_owned()]
         );
     }
 
     #[test]
     fn parse_ts_cell_rejects_numeric_and_rfc3339_overflow() {
         // 正常值通过
-        assert_eq!(
-            parse_ts_cell("1000", TsPrecision::Ms).expect("ms"),
-            1_000_000_000
-        );
+        assert_eq!(parse_ts_cell("1000", TsPrecision::Ms).expect("ms"), 1_000_000_000);
         assert_eq!(
             parse_ts_cell("2026-07-21T17:12:39.582758368Z", TsPrecision::Ns).expect("rfc3339"),
             1_784_653_959_582_758_368
@@ -321,10 +286,7 @@ mod tests {
         // RFC3339 超出 i64 纳秒范围（> 2262-04-11 或 < 1677-09-21）必须拒绝
         for raw in ["2263-01-01T00:00:00Z", "1677-01-01T00:00:00Z"] {
             let err = parse_ts_cell(raw, TsPrecision::Ns).expect_err("超范围 RFC3339 必须拒绝");
-            assert!(
-                matches!(err, TaosError::Invalid(_)),
-                "raw={raw}, err={err:?}"
-            );
+            assert!(matches!(err, TaosError::Invalid(_)), "raw={raw}, err={err:?}");
         }
     }
 }
