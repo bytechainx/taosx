@@ -25,11 +25,7 @@ impl TaosQueryStream {
     /// 从已物化的行构造流。
     #[must_use]
     pub fn from_rows(rows: Vec<TaosPoint>) -> Self {
-        Self {
-            rows: rows.into_iter(),
-            chunk_hint: 1,
-            done: false,
-        }
+        Self { rows: rows.into_iter(), chunk_hint: 1, done: false }
     }
 
     /// 从已物化的行构造流，并记录拉取块大小提示（`chunk_hint` 必须 ≥ 1）。
@@ -39,11 +35,7 @@ impl TaosQueryStream {
     /// `chunk_hint == 0` 时返回 [`crate::TaosError::Invalid`]。
     pub fn from_rows_chunked(rows: Vec<TaosPoint>, chunk_hint: usize) -> TaosResult<Self> {
         validate_chunk_hint(chunk_hint)?;
-        Ok(Self {
-            rows: rows.into_iter(),
-            chunk_hint,
-            done: false,
-        })
+        Ok(Self { rows: rows.into_iter(), chunk_hint, done: false })
     }
 
     /// 剩余大致行数。
@@ -121,10 +113,8 @@ mod tests {
 
     #[tokio::test]
     async fn stream_yields_all_rows() {
-        let rows = vec![
-            TaosPoint::new("A", 1, "0.01", "0.02"),
-            TaosPoint::new("B", 2, "0.03", "0.04"),
-        ];
+        let rows =
+            vec![TaosPoint::new("A", 1, "0.01", "0.02"), TaosPoint::new("B", 2, "0.03", "0.04")];
         let mut stream = TaosQueryStream::from_rows(rows);
         assert_eq!(stream.remaining_hint(), 2);
         let first = stream.next().await.expect("首行").expect("Ok");

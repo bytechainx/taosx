@@ -138,10 +138,7 @@ pub fn to_native_grid(start: i64, end: i64, delta: i64) -> Option<GridWindow> {
     }
     let native_start = ceil_div(start, delta);
     let native_end = ceil_div(end, delta) - 1;
-    Some(GridWindow {
-        native_start,
-        native_end,
-    })
+    Some(GridWindow { native_start, native_end })
 }
 
 #[cfg(test)]
@@ -216,30 +213,15 @@ mod grid_tests {
 
     #[test]
     fn try_to_nanos_succeeds_within_bounds_and_rejects_overflow() {
-        assert_eq!(
-            TsPrecision::Ns.try_to_nanos(i64::MAX).expect("ns max"),
-            i64::MAX
-        );
-        assert_eq!(
-            TsPrecision::Ns.try_to_nanos(i64::MIN).expect("ns min"),
-            i64::MIN
-        );
+        assert_eq!(TsPrecision::Ns.try_to_nanos(i64::MAX).expect("ns max"), i64::MAX);
+        assert_eq!(TsPrecision::Ns.try_to_nanos(i64::MIN).expect("ns min"), i64::MIN);
         assert_eq!(TsPrecision::Us.try_to_nanos(1_500).expect("us"), 1_500_000);
-        assert_eq!(
-            TsPrecision::Ms.try_to_nanos(1_500).expect("ms"),
-            1_500_000_000
-        );
+        assert_eq!(TsPrecision::Ms.try_to_nanos(1_500).expect("ms"), 1_500_000_000);
 
         let max_us = i64::MAX / 1_000;
         let min_us = i64::MIN / 1_000;
-        assert_eq!(
-            TsPrecision::Us.try_to_nanos(max_us).expect("us 上界精确"),
-            max_us * 1_000
-        );
-        assert_eq!(
-            TsPrecision::Us.try_to_nanos(min_us).expect("us 下界精确"),
-            min_us * 1_000
-        );
+        assert_eq!(TsPrecision::Us.try_to_nanos(max_us).expect("us 上界精确"), max_us * 1_000);
+        assert_eq!(TsPrecision::Us.try_to_nanos(min_us).expect("us 下界精确"), min_us * 1_000);
         assert!(matches!(
             TsPrecision::Us.try_to_nanos(max_us + 1),
             Err(super::TaosError::Invalid(_))
@@ -260,15 +242,11 @@ mod grid_tests {
         let max_millis = i64::MAX / 1_000_000;
         let min_millis = i64::MIN / 1_000_000;
         assert_eq!(
-            TsPrecision::Ms
-                .try_to_nanos(max_millis)
-                .expect("ms 上界精确"),
+            TsPrecision::Ms.try_to_nanos(max_millis).expect("ms 上界精确"),
             max_millis * 1_000_000
         );
         assert_eq!(
-            TsPrecision::Ms
-                .try_to_nanos(min_millis)
-                .expect("ms 下界精确"),
+            TsPrecision::Ms.try_to_nanos(min_millis).expect("ms 下界精确"),
             min_millis * 1_000_000
         );
         assert!(matches!(
@@ -292,10 +270,7 @@ mod grid_tests {
 
 /// 传输模式：REST（默认）或原生 WebSocket。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-#[expect(
-    clippy::exhaustive_enums,
-    reason = "已发布 v1.1 公开传输模式枚举需保持穷尽匹配向后兼容"
-)]
+#[expect(clippy::exhaustive_enums, reason = "已发布 v1.1 公开传输模式枚举需保持穷尽匹配向后兼容")]
 pub enum TransportMode {
     /// HTTP REST（`/rest/sql`，端口 6041）。
     #[default]

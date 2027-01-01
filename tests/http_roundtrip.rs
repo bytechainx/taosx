@@ -61,10 +61,7 @@ impl MockTaos {
                     "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
                     body.len()
                 );
-                stream
-                    .write_all(response.as_bytes())
-                    .await
-                    .expect("write response");
+                stream.write_all(response.as_bytes()).await.expect("write response");
             }
         });
         Self { port, requests }
@@ -85,12 +82,7 @@ impl MockTaos {
     }
 
     fn request_text(&self, index: usize) -> String {
-        self.requests
-            .lock()
-            .expect("requests")
-            .get(index)
-            .cloned()
-            .unwrap_or_default()
+        self.requests.lock().expect("requests").get(index).cloned().unwrap_or_default()
     }
 }
 
@@ -107,12 +99,7 @@ fn config_for(port: u16) -> TaosConfig {
 
 fn sample_points() -> Vec<TaosPoint> {
     vec![
-        TaosPoint::new(
-            "BTC/USDT",
-            1_700_000_000_000_000_000,
-            "66522.40",
-            "66523.10",
-        ),
+        TaosPoint::new("BTC/USDT", 1_700_000_000_000_000_000, "66522.40", "66523.10"),
         TaosPoint::new("ETH/USDT", 1_700_000_001_000_000_000, "3000.10", "3000.20"),
     ]
 }
@@ -120,9 +107,7 @@ fn sample_points() -> Vec<TaosPoint> {
 #[tokio::test]
 async fn connect_creates_database_detects_precision_and_pings() {
     let mock = MockTaos::start(vec![OK_EMPTY, PRECISION_MS, PING_OK]).await;
-    let pool = TaosPool::connect(config_for(mock.port))
-        .await
-        .expect("连接成功");
+    let pool = TaosPool::connect(config_for(mock.port)).await.expect("连接成功");
 
     assert_eq!(pool.precision(), TsPrecision::Ms);
     assert_eq!(pool.stats().in_flight, 0);
@@ -130,34 +115,18 @@ async fn connect_creates_database_detects_precision_and_pings() {
     assert_eq!(mock.request_count(), 3);
 
     // 建库与精度探测走不带 database 的端点，ping 走带 database 的端点。
+    assert!(mock.request_line(0).starts_with("POST /rest/sql "), "{}", mock.request_line(0));
+    assert!(mock.request_line(1).starts_with("POST /rest/sql "), "{}", mock.request_line(1));
     assert!(
-        mock.request_line(0).starts_with("POST /rest/sql "),
-        "{}",
-        mock.request_line(0)
-    );
-    assert!(
-        mock.request_line(1).starts_with("POST /rest/sql "),
-        "{}",
-        mock.request_line(1)
-    );
-    assert!(
-        mock.request_line(2)
-            .starts_with("POST /rest/sql/infra_draft "),
+        mock.request_line(2).starts_with("POST /rest/sql/infra_draft "),
         "{}",
         mock.request_line(2)
     );
-    assert!(mock
-        .request_text(0)
-        .contains("CREATE DATABASE IF NOT EXISTS `infra_draft`"));
-    assert!(mock
-        .request_text(1)
-        .contains("information_schema.ins_databases"));
+    assert!(mock.request_text(0).contains("CREATE DATABASE IF NOT EXISTS `infra_draft`"));
+    assert!(mock.request_text(1).contains("information_schema.ins_databases"));
     assert!(mock.request_text(2).contains("SELECT SERVER_VERSION()"));
     // Basic 认证头存在，但凭据不出现在 URL 中。
-    assert!(mock
-        .request_text(0)
-        .to_lowercase()
-        .contains("authorization: basic"));
+    assert!(mock.request_text(0).to_lowercase().contains("authorization: basic"));
     assert!(!mock.request_line(0).contains("test-secret"));
 
     pool.close().await.expect("关闭成功");
@@ -175,13 +144,8 @@ async fn write_batch_ensures_stable_then_inserts_chunks() {
         INSERT_OK,      // INSERT chunk
     ])
     .await;
-    let pool = TaosPool::connect(config_for(mock.port))
-        .await
-        .expect("连接成功");
-    let report = pool
-        .write_batch_report("ticks", &sample_points())
-        .await
-        .expect("批量写入");
+    let pool = TaosPool::connect(config_for(mock.port)).await.expect("连接成功");
+    let report = pool.write_batch_report("ticks", &sample_points()).await.expect("批量写入");
 
     assert_eq!(report.accepted, 2);
     assert_eq!(report.failed, 0);
@@ -195,10 +159,7 @@ async fn write_batch_ensures_stable_then_inserts_chunks() {
     assert!(insert.contains("INSERT INTO "));
     assert!(insert.contains("USING `ticks`"));
     assert!(insert.contains("TAGS ('BTC/USDT')"));
-    assert!(
-        insert.contains("VALUES (1700000000000,'66522.40','66523.10')"),
-        "{insert}"
-    );
+    assert!(insert.contains("VALUES (1700000000000,'66522.40','66523.10')"), "{insert}");
 
     let metrics = pool.metrics();
     assert!(metrics.write_ok >= 1);
@@ -208,10 +169,7 @@ async fn write_batch_ensures_stable_then_inserts_chunks() {
     assert!(pool.metrics_prometheus().contains("taosx_bytes_total"));
 
     // 非法表名在构建 SQL 前被本地白名单拒绝：不可重试，且不发出任何 HTTP 请求。
-    let error = pool
-        .write_batch("bad table", &sample_points())
-        .await
-        .expect_err("非法表名");
+    let error = pool.write_batch("bad table", &sample_points()).await.expect_err("非法表名");
     assert!(matches!(error, TaosError::Invalid(_)), "{error:?}");
     assert!(!error.is_retryable());
     assert_eq!(mock.request_count(), 6, "本地拒绝不得触达网络");
@@ -233,12 +191,9 @@ async fn write_batch_idempotent_retries_retryable_error_then_succeeds() {
         INSERT_OK,       // 第 2 次尝试：INSERT 成功
     ])
     .await;
-    let pool = TaosPool::connect(TaosConfig {
-        write_max_attempts: 3,
-        ..config_for(mock.port)
-    })
-    .await
-    .expect("连接成功");
+    let pool = TaosPool::connect(TaosConfig { write_max_attempts: 3, ..config_for(mock.port) })
+        .await
+        .expect("连接成功");
 
     let report = pool
         .write_batch_idempotent("ticks", &sample_points())
@@ -251,10 +206,7 @@ async fn write_batch_idempotent_retries_retryable_error_then_succeeds() {
     assert!(report.is_complete());
     // connect 3 次 + 两轮（CREATE + DESCRIBE + INSERT）各 3 次 = 9，证明发生了整批重试。
     assert_eq!(mock.request_count(), 9, "可重试错误必须触发第二轮整批请求");
-    assert!(
-        mock.request_text(5).contains("INSERT INTO "),
-        "第 6 条请求应为首次 INSERT"
-    );
+    assert!(mock.request_text(5).contains("INSERT INTO "), "第 6 条请求应为首次 INSERT");
 
     // 不可重试错误：立即失败，不消耗额外请求额度。
     let error = pool
@@ -270,18 +222,12 @@ async fn write_batch_idempotent_retries_retryable_error_then_succeeds() {
 async fn query_series_and_stream_return_typed_points() {
     let mock = MockTaos::start(vec![DESCRIBE_NCHAR, SELECT_TICKS]).await;
     let pool = TaosPool::new(config_for(mock.port)).expect("离线构造");
-    let points = pool
-        .query_series("ticks", 0, 2_000_000_000_000_000_000)
-        .await
-        .expect("查询");
+    let points = pool.query_series("ticks", 0, 2_000_000_000_000_000_000).await.expect("查询");
 
     assert_eq!(points.len(), 2);
     assert_eq!(points[0].tag_value, "BTC/USDT");
     assert_eq!(points[0].timestamp_ns, 1_700_000_000_000_000_000);
-    assert_eq!(
-        points[0].values,
-        ["66522.40".to_owned(), "66523.10".to_owned()]
-    );
+    assert_eq!(points[0].values, ["66522.40".to_owned(), "66523.10".to_owned()]);
     assert_eq!(points[1].tag_value, "ETH/USDT");
     assert_eq!(mock.request_count(), 2);
     assert!(
@@ -341,10 +287,7 @@ async fn write_batcher_flushes_and_closes_through_pool() {
     assert_eq!(summary.total_failed, 0);
     assert_eq!(summary.pending, 0);
     assert!(summary.last_flush.is_complete());
-    let error = batcher
-        .push(sample_points().remove(0))
-        .await
-        .expect_err("关闭后 push 必须拒绝");
+    let error = batcher.push(sample_points().remove(0)).await.expect_err("关闭后 push 必须拒绝");
     assert!(matches!(error, TaosError::Closed(_)), "{error:?}");
     assert!(!error.is_retryable(), "已关闭不可重试");
 }

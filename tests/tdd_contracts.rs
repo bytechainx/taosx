@@ -47,14 +47,7 @@ static ENV_LOCK: Mutex<()> = Mutex::new(());
 
 /// 清空本 crate 关心的环境变量。
 fn clear_env() {
-    for name in [
-        ENV_HOST,
-        ENV_PORT,
-        ENV_DATABASE,
-        ENV_USER,
-        ENV_PASSWORD,
-        ENV_TRANSPORT,
-    ] {
+    for name in [ENV_HOST, ENV_PORT, ENV_DATABASE, ENV_USER, ENV_PASSWORD, ENV_TRANSPORT] {
         std::env::remove_var(name);
     }
 }
@@ -90,18 +83,13 @@ struct TaosMock {
 
 impl TaosMock {
     fn requests(&self) -> Vec<String> {
-        self.received
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone()
+        self.received.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
     }
 }
 
 /// 起一个按序应答 `bodies.len()` 次请求的本地桩（响应带 `Connection: close`，每请求一条连接）。
 async fn spawn_taos_mock(bodies: Vec<impl AsRef<str> + Send + 'static>) -> TaosMock {
-    let listener = TcpListener::bind(("127.0.0.1", 0))
-        .await
-        .expect("绑定临时端口");
+    let listener = TcpListener::bind(("127.0.0.1", 0)).await.expect("绑定临时端口");
     let port = listener.local_addr().expect("读取临时端口").port();
     let received = Arc::new(Mutex::new(Vec::new()));
     let sink = Arc::clone(&received);
@@ -110,9 +98,7 @@ async fn spawn_taos_mock(bodies: Vec<impl AsRef<str> + Send + 'static>) -> TaosM
             let body = body.as_ref();
             let (mut stream, _) = listener.accept().await.expect("接受连接");
             let request = read_request(&mut stream).await;
-            sink.lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .push(request);
+            sink.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(request);
             let response = format!(
                 "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
                 body.len()
@@ -170,9 +156,7 @@ fn pool_for(port: u16) -> TaosPool {
 /// 入口 1：`TaosConfig::from_env` 读取契约前缀；transport 取值 `rest|native`。
 #[test]
 fn config_from_env_reads_prefixed_env() {
-    let guard = ENV_LOCK
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let guard = ENV_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     clear_env();
     std::env::set_var(ENV_HOST, "127.0.0.3");
     std::env::set_var(ENV_PORT, "6141");
@@ -199,11 +183,7 @@ fn config_from_env_reads_prefixed_env() {
     assert_eq!(observed.2, "market_binance", "ENV_DATABASE 必须生效");
     assert_eq!(observed.3, "writer", "ENV_USER 必须生效");
     assert_eq!(observed.4, "pw-from-env", "密码只能经环境变量注入");
-    assert_eq!(
-        observed.5,
-        TransportMode::NativeWs,
-        "transport=native 应解析"
-    );
+    assert_eq!(observed.5, TransportMode::NativeWs, "transport=native 应解析");
     assert!(ENV_PREFIX.starts_with("FOUNDATIONX_TAOSX"));
 }
 
@@ -213,10 +193,7 @@ fn config_from_toml_rejects_non_empty_password() {
     let error = TaosConfig::from_toml("schema_version = 1\npassword = \"hunter2\"\n")
         .expect_err("TOML 中的非空 password 必须拒绝");
     assert!(error.to_string().contains("password"));
-    assert!(
-        !error.to_string().contains("hunter2"),
-        "错误不得回显 password"
-    );
+    assert!(!error.to_string().contains("hunter2"), "错误不得回显 password");
 
     let parsed =
         TaosConfig::from_toml("schema_version = 1\nport = 6041\n").expect("扁平字段可解析");
@@ -227,27 +204,16 @@ fn config_from_toml_rejects_non_empty_password() {
 /// 入口 3：`TaosConfig::validate` 在建立连接前对硬上限 fail-closed。
 #[test]
 fn config_validate_enforces_hard_limits() {
-    let zero_in_flight = TaosConfig {
-        max_in_flight: 0,
-        ..Default::default()
-    };
+    let zero_in_flight = TaosConfig { max_in_flight: 0, ..Default::default() };
     let error = zero_in_flight.validate().expect_err("0 并发必须拒绝");
     assert!(matches!(error, TaosError::Config(_)), "{error:?}");
 
-    let over_limit = TaosConfig {
-        max_in_flight: HARD_MAX_IN_FLIGHT + 1,
-        ..Default::default()
-    };
+    let over_limit = TaosConfig { max_in_flight: HARD_MAX_IN_FLIGHT + 1, ..Default::default() };
     let error = over_limit.validate().expect_err("超过硬上限必须拒绝");
     assert!(matches!(error, TaosError::Config(_)), "{error:?}");
 
-    let remote_plaintext = TaosConfig {
-        host: "td.example".into(),
-        ..Default::default()
-    };
-    let error = remote_plaintext
-        .validate()
-        .expect_err("远程明文必须 fail-closed");
+    let remote_plaintext = TaosConfig { host: "td.example".into(), ..Default::default() };
+    let error = remote_plaintext.validate().expect_err("远程明文必须 fail-closed");
     assert!(matches!(error, TaosError::Config(_)), "{error:?}");
 
     let defaults = TaosConfig::default();
@@ -287,10 +253,7 @@ async fn exec_parses_taos_json_rows() {
     let mock = spawn_taos_mock(vec![body]).await;
     let pool = pool_for(mock.port);
 
-    let result = pool
-        .exec("SELECT id, side FROM ticks")
-        .await
-        .expect("exec 必须成功");
+    let result = pool.exec("SELECT id, side FROM ticks").await.expect("exec 必须成功");
     assert_eq!(result.code, 0);
     assert_eq!(result.columns, vec!["id".to_owned(), "side".to_owned()]);
     assert_eq!(result.rows.len(), 2);
@@ -309,10 +272,7 @@ async fn query_forwards_the_given_sql() {
     let mock = spawn_taos_mock(vec![body]).await;
     let pool = pool_for(mock.port);
 
-    let result = pool
-        .query("SELECT count(*) FROM `ticks`")
-        .await
-        .expect("query 必须成功");
+    let result = pool.query("SELECT count(*) FROM `ticks`").await.expect("query 必须成功");
     assert_eq!(result.rows, vec![vec!["7".to_owned()]]);
 
     let requests = mock.requests();
@@ -327,15 +287,9 @@ async fn query_forwards_the_given_sql() {
 /// 入口 7：`TaosPool::write_batch` 返回已接受行数与分块计数。
 #[tokio::test]
 async fn write_batch_reports_accepted_rows() {
-    let mock = spawn_taos_mock(vec![
-        CREATE_OK,
-        DESCRIBE_OK,
-        INSERT_OK,
-        CREATE_OK,
-        DESCRIBE_OK,
-        INSERT_OK,
-    ])
-    .await;
+    let mock =
+        spawn_taos_mock(vec![CREATE_OK, DESCRIBE_OK, INSERT_OK, CREATE_OK, DESCRIBE_OK, INSERT_OK])
+            .await;
     let pool = TaosPool::new(TaosConfig {
         port: mock.port,
         database: String::new(),
@@ -346,10 +300,7 @@ async fn write_batch_reports_accepted_rows() {
     .expect("池");
     let points = [TaosPoint::new("BTC", 1_000_000, "1.0", "1.1")];
 
-    let report = pool
-        .write_batch_report("ticks", &points)
-        .await
-        .expect("批量写入必须成功");
+    let report = pool.write_batch_report("ticks", &points).await.expect("批量写入必须成功");
     assert_eq!(report.accepted, 1, "全部行必须计入 accepted");
     assert_eq!(report.failed, 0);
     assert_eq!(report.chunks_ok, 1);
@@ -357,24 +308,14 @@ async fn write_batch_reports_accepted_rows() {
     assert!(report.is_complete());
 
     // 无报告的便捷入口语义一致（成功即 Ok）。
-    pool.write_batch("ticks", &points)
-        .await
-        .expect("write_batch 必须成功");
+    pool.write_batch("ticks", &points).await.expect("write_batch 必须成功");
 
     let requests = mock.requests();
-    assert_eq!(
-        requests.len(),
-        6,
-        "两轮 ensure_stable（建表 + DESCRIBE）+ 2 次 INSERT"
-    );
+    assert_eq!(requests.len(), 6, "两轮 ensure_stable（建表 + DESCRIBE）+ 2 次 INSERT");
     assert!(requests[0].contains("CREATE STABLE IF NOT EXISTS `ticks`"));
     assert!(requests[1].contains("DESCRIBE `ticks`"));
     assert!(requests[2].contains("INSERT INTO "));
-    assert!(
-        requests[2].contains("TAGS ('BTC')"),
-        "tag 值应以字面量进入 TAGS: {}",
-        requests[2]
-    );
+    assert!(requests[2].contains("TAGS ('BTC')"), "tag 值应以字面量进入 TAGS: {}", requests[2]);
 }
 
 /// 入口 8：`TaosPool::ping` 只在 `code == 0` 时成功；业务错误码原样传播。
@@ -475,10 +416,8 @@ fn is_retryable_classifies_taos_codes() {
 async fn query_series_batch_preserves_order() {
     let mock = spawn_taos_mock(vec![DESCRIBE_OK, SERIES_ROWS]).await;
     let pool = pool_for(mock.port);
-    let queries = [
-        SeriesQuery::new("ticks", 0, i64::MAX),
-        SeriesQuery::new("invalid table", 0, i64::MAX),
-    ];
+    let queries =
+        [SeriesQuery::new("ticks", 0, i64::MAX), SeriesQuery::new("invalid table", 0, i64::MAX)];
     let outcomes = pool.query_series_batch(&queries).await;
     assert_eq!(outcomes.len(), 2);
     assert_eq!(outcomes[0].table, "ticks");
@@ -501,10 +440,8 @@ async fn query_stable_series_groups_by_tbname() {
         .sort_by_key(|row| row[0].as_i64().expect("夹具时间戳必须为整数"));
     let mock = spawn_taos_mock(vec![DESCRIBE_OK.to_owned(), response.to_string()]).await;
     let pool = pool_for(mock.port);
-    let groups = pool
-        .query_stable_series("ticks", 0, i64::MAX)
-        .await
-        .expect("超级表批量读必须成功");
+    let groups =
+        pool.query_stable_series("ticks", 0, i64::MAX).await.expect("超级表批量读必须成功");
     assert_eq!(groups.len(), 2);
     assert_eq!(groups[0].table, "ticks_s01");
     assert_eq!(groups[1].table, "ticks_s02");
@@ -514,10 +451,7 @@ async fn query_stable_series_groups_by_tbname() {
     assert_eq!(groups[0].points[0].tag_value, "BTC");
     assert_eq!(groups[1].points[0].tag_value, "ETH");
     let requests = mock.requests();
-    assert!(
-        requests[1].contains("TBNAME"),
-        "stable 读必须带 TBNAME: {requests:?}"
-    );
+    assert!(requests[1].contains("TBNAME"), "stable 读必须带 TBNAME: {requests:?}");
     assert!(
         requests[1].contains("ORDER BY ts ASC"),
         "stable 读必须请求服务端按时间戳升序: {requests:?}"
@@ -531,10 +465,7 @@ async fn read_batcher_flushes_at_request_threshold() {
     let pool = pool_for(mock.port);
     let batcher = ReadBatcher::new(
         pool,
-        ReadBatcherConfig {
-            max_requests: 1,
-            flush_interval: Duration::from_secs(60),
-        },
+        ReadBatcherConfig { max_requests: 1, flush_interval: Duration::from_secs(60) },
     );
     let rows = tokio::time::timeout(Duration::from_secs(5), batcher.query("ticks", 0, i64::MAX))
         .await

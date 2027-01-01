@@ -135,10 +135,7 @@ pub(super) async fn read_result_set<S>(
 where
     S: Sink<Message, Error = WsError> + Stream<Item = Result<Message, WsError>> + Unpin,
 {
-    let mut session = RowsSession {
-        socket,
-        last_req_id: 0,
-    };
+    let mut session = RowsSession { socket, last_req_id: 0 };
     session.conn(config).await?;
     let metadata = session.query(sql).await?;
     let query: QueryReply = serde_json::from_value(serde_json::Value::Object(metadata.clone()))
@@ -160,10 +157,7 @@ where
         ));
     }
     let (id, meta) = result_meta(query)?;
-    let mut handle = ResultHandle {
-        id,
-        server_released: false,
-    };
+    let mut handle = ResultHandle { id, server_released: false };
     match session.fetch_all(&mut handle, &meta, config).await {
         Ok(rows) => Ok((
             metadata,
@@ -187,11 +181,7 @@ where
 fn result_meta(query: QueryReply) -> TaosResult<(u64, ResultMeta)> {
     let id = match query.id {
         Some(id) if id != 0 => id,
-        _ => {
-            return Err(TaosError::Unavailable(
-                "ws query 响应缺少结果集 id".to_owned(),
-            ))
-        }
+        _ => return Err(TaosError::Unavailable("ws query 响应缺少结果集 id".to_owned())),
     };
     let fields_names = query.fields_names.unwrap_or_default();
     let fields_types = query.fields_types.unwrap_or_default();
@@ -199,23 +189,14 @@ fn result_meta(query: QueryReply) -> TaosResult<(u64, ResultMeta)> {
         || fields_names.len() != fields_types.len()
         || query.fields_count != Some(fields_types.len())
     {
-        return Err(TaosError::Unavailable(
-            "ws query 响应列元数据不一致".to_owned(),
-        ));
+        return Err(TaosError::Unavailable("ws query 响应列元数据不一致".to_owned()));
     }
     let precision = precision_from_code(
         query
             .precision
             .ok_or_else(|| TaosError::Unavailable("ws query 响应缺少 precision".to_owned()))?,
     )?;
-    Ok((
-        id,
-        ResultMeta {
-            fields_names,
-            fields_types,
-            precision,
-        },
-    ))
+    Ok((id, ResultMeta { fields_names, fields_types, precision }))
 }
 
 impl<S> RowsSession<'_, S>
@@ -292,9 +273,7 @@ fn ensure_req_id(echo: Option<u64>, sent: u64, action: &str) -> TaosResult<()> {
     if echo == Some(sent) {
         return Ok(());
     }
-    Err(TaosError::Unavailable(format!(
-        "ws {action} 响应 req_id 与请求不配对"
-    )))
+    Err(TaosError::Unavailable(format!("ws {action} 响应 req_id 与请求不配对")))
 }
 
 #[cfg(test)]
@@ -325,10 +304,7 @@ mod tests {
                 } else {
                     json!({"code": 0, "req_id": request["args"]["req_id"]})
                 };
-                server
-                    .send(Message::Text(response.to_string().into()))
-                    .await
-                    .expect("发送响应");
+                server.send(Message::Text(response.to_string().into())).await.expect("发送响应");
             }
             let close = server.next().await.expect("关闭帧").expect("关闭可读");
             assert!(close.is_close(), "不得 fetch 或 free_result");
@@ -353,13 +329,9 @@ mod tests {
         let actions = joined.expect("mock 未超时").expect("mock 正常结束");
         let (metadata, result) = read.expect("读取未超时").expect("DDL 成功");
         assert!(result.rows.is_empty(), "DDL 不应返回行数据");
-        let body = encode_result_json(
-            &metadata,
-            &result,
-            4096,
-            Instant::now() + Duration::from_secs(2),
-        )
-        .expect("DDL 编码");
+        let body =
+            encode_result_json(&metadata, &result, 4096, Instant::now() + Duration::from_secs(2))
+                .expect("DDL 编码");
         let output: serde_json::Value = serde_json::from_str(&body).expect("JSON");
         assert_eq!(
             output,

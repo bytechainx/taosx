@@ -46,13 +46,7 @@ fn clear_env() {
 #[test]
 fn env_prefix_and_names_are_stable() {
     assert_eq!(ENV_PREFIX, "FOUNDATIONX_TAOSX_");
-    for name in [
-        ENV_HOST,
-        ENV_PORT,
-        ENV_PASSWORD,
-        ENV_PRECISION,
-        ENV_TRANSPORT,
-    ] {
+    for name in [ENV_HOST, ENV_PORT, ENV_PASSWORD, ENV_PRECISION, ENV_TRANSPORT] {
         assert!(name.starts_with(ENV_PREFIX), "{name} 必须使用统一前缀");
     }
 }
@@ -60,78 +54,27 @@ fn env_prefix_and_names_are_stable() {
 #[test]
 fn hard_limits_fail_closed() {
     let rejected = [
-        TaosConfig {
-            max_in_flight: 0,
-            ..TaosConfig::default()
-        },
-        TaosConfig {
-            max_in_flight: HARD_MAX_IN_FLIGHT + 1,
-            ..TaosConfig::default()
-        },
-        TaosConfig {
-            batch_max_rows: 0,
-            ..TaosConfig::default()
-        },
-        TaosConfig {
-            batch_max_rows: HARD_MAX_BATCH_ROWS + 1,
-            ..TaosConfig::default()
-        },
-        TaosConfig {
-            batch_max_bytes: 0,
-            ..TaosConfig::default()
-        },
-        TaosConfig {
-            batch_max_bytes: HARD_MAX_BATCH_BYTES + 1,
-            ..TaosConfig::default()
-        },
-        TaosConfig {
-            max_response_bytes: 0,
-            ..TaosConfig::default()
-        },
-        TaosConfig {
-            max_response_bytes: HARD_MAX_RESPONSE_BYTES + 1,
-            ..TaosConfig::default()
-        },
-        TaosConfig {
-            max_query_rows: HARD_MAX_QUERY_ROWS + 1,
-            ..TaosConfig::default()
-        },
-        TaosConfig {
-            close_timeout: Duration::ZERO,
-            ..TaosConfig::default()
-        },
+        TaosConfig { max_in_flight: 0, ..TaosConfig::default() },
+        TaosConfig { max_in_flight: HARD_MAX_IN_FLIGHT + 1, ..TaosConfig::default() },
+        TaosConfig { batch_max_rows: 0, ..TaosConfig::default() },
+        TaosConfig { batch_max_rows: HARD_MAX_BATCH_ROWS + 1, ..TaosConfig::default() },
+        TaosConfig { batch_max_bytes: 0, ..TaosConfig::default() },
+        TaosConfig { batch_max_bytes: HARD_MAX_BATCH_BYTES + 1, ..TaosConfig::default() },
+        TaosConfig { max_response_bytes: 0, ..TaosConfig::default() },
+        TaosConfig { max_response_bytes: HARD_MAX_RESPONSE_BYTES + 1, ..TaosConfig::default() },
+        TaosConfig { max_query_rows: HARD_MAX_QUERY_ROWS + 1, ..TaosConfig::default() },
+        TaosConfig { close_timeout: Duration::ZERO, ..TaosConfig::default() },
         TaosConfig {
             close_timeout: HARD_MAX_CLOSE_TIMEOUT + Duration::from_secs(1),
             ..TaosConfig::default()
         },
-        TaosConfig {
-            timeout: Duration::ZERO,
-            ..TaosConfig::default()
-        },
-        TaosConfig {
-            acquire_timeout: Duration::ZERO,
-            ..TaosConfig::default()
-        },
-        TaosConfig {
-            port: 0,
-            ..TaosConfig::default()
-        },
-        TaosConfig {
-            user: "  ".to_owned(),
-            ..TaosConfig::default()
-        },
-        TaosConfig {
-            database: "bad-name".to_owned(),
-            ..TaosConfig::default()
-        },
-        TaosConfig {
-            host: "td.example".to_owned(),
-            ..TaosConfig::default()
-        },
-        TaosConfig {
-            hosts: vec!["bad host".to_owned()],
-            ..TaosConfig::default()
-        },
+        TaosConfig { timeout: Duration::ZERO, ..TaosConfig::default() },
+        TaosConfig { acquire_timeout: Duration::ZERO, ..TaosConfig::default() },
+        TaosConfig { port: 0, ..TaosConfig::default() },
+        TaosConfig { user: "  ".to_owned(), ..TaosConfig::default() },
+        TaosConfig { database: "bad-name".to_owned(), ..TaosConfig::default() },
+        TaosConfig { host: "td.example".to_owned(), ..TaosConfig::default() },
+        TaosConfig { hosts: vec!["bad host".to_owned()], ..TaosConfig::default() },
     ];
     for config in rejected {
         let error = config.validate().expect_err("必须被拒绝");
@@ -141,38 +84,14 @@ fn hard_limits_fail_closed() {
 
     // 边界值必须被接受。
     for config in [
-        TaosConfig {
-            max_in_flight: 1,
-            ..TaosConfig::default()
-        },
-        TaosConfig {
-            max_in_flight: HARD_MAX_IN_FLIGHT,
-            ..TaosConfig::default()
-        },
-        TaosConfig {
-            batch_max_rows: HARD_MAX_BATCH_ROWS,
-            ..TaosConfig::default()
-        },
-        TaosConfig {
-            batch_max_bytes: HARD_MAX_BATCH_BYTES,
-            ..TaosConfig::default()
-        },
-        TaosConfig {
-            max_response_bytes: HARD_MAX_RESPONSE_BYTES,
-            ..TaosConfig::default()
-        },
-        TaosConfig {
-            max_query_rows: HARD_MAX_QUERY_ROWS,
-            ..TaosConfig::default()
-        },
-        TaosConfig {
-            close_timeout: HARD_MAX_CLOSE_TIMEOUT,
-            ..TaosConfig::default()
-        },
-        TaosConfig {
-            database: String::new(),
-            ..TaosConfig::default()
-        },
+        TaosConfig { max_in_flight: 1, ..TaosConfig::default() },
+        TaosConfig { max_in_flight: HARD_MAX_IN_FLIGHT, ..TaosConfig::default() },
+        TaosConfig { batch_max_rows: HARD_MAX_BATCH_ROWS, ..TaosConfig::default() },
+        TaosConfig { batch_max_bytes: HARD_MAX_BATCH_BYTES, ..TaosConfig::default() },
+        TaosConfig { max_response_bytes: HARD_MAX_RESPONSE_BYTES, ..TaosConfig::default() },
+        TaosConfig { max_query_rows: HARD_MAX_QUERY_ROWS, ..TaosConfig::default() },
+        TaosConfig { close_timeout: HARD_MAX_CLOSE_TIMEOUT, ..TaosConfig::default() },
+        TaosConfig { database: String::new(), ..TaosConfig::default() },
     ] {
         config.validate().expect("边界值必须通过");
     }
@@ -180,21 +99,13 @@ fn hard_limits_fail_closed() {
 
 #[test]
 fn remote_requires_tls_and_password() {
-    let remote = TaosConfig {
-        host: "td.internal".to_owned(),
-        ..TaosConfig::default()
-    };
+    let remote = TaosConfig { host: "td.internal".to_owned(), ..TaosConfig::default() };
     let error = remote.validate().expect_err("远程明文必须拒绝");
     assert!(matches!(error, TaosError::Config(_)), "{error:?}");
 
-    let tls_without_password = TaosConfig {
-        host: "td.internal".to_owned(),
-        tls: true,
-        ..TaosConfig::default()
-    };
-    let error = tls_without_password
-        .validate()
-        .expect_err("远程无密码必须拒绝");
+    let tls_without_password =
+        TaosConfig { host: "td.internal".to_owned(), tls: true, ..TaosConfig::default() };
+    let error = tls_without_password.validate().expect_err("远程无密码必须拒绝");
     assert!(matches!(error, TaosError::Config(_)), "{error:?}");
 
     let blank_password = TaosConfig {
@@ -244,30 +155,18 @@ fn illegal_table_names_are_rejected_before_sql_is_built() {
     ] {
         let error = build_insert_sql_chunks(table, &points, TsPrecision::Ns, 1)
             .expect_err("非法表名必须拒绝");
-        assert!(
-            matches!(error, TaosError::Invalid(_)),
-            "table={table:?} -> {error:?}"
-        );
-        assert!(
-            !error.to_string().contains("DROP DATABASE"),
-            "错误不得回显注入串"
-        );
+        assert!(matches!(error, TaosError::Invalid(_)), "table={table:?} -> {error:?}");
+        assert!(!error.to_string().contains("DROP DATABASE"), "错误不得回显注入串");
     }
     build_insert_sql_chunks("ticks_v1", &points, TsPrecision::Ns, 1).expect("合法表名必须通过");
 }
 
 #[test]
 fn password_is_redacted_in_debug_and_never_parsed_from_toml() {
-    let config = TaosConfig::builder()
-        .password("s3cret-value-77")
-        .build()
-        .expect("配置有效");
+    let config = TaosConfig::builder().password("s3cret-value-77").build().expect("配置有效");
     let rendered = format!("{config:?}");
     assert!(rendered.contains("***"), "{rendered}");
-    assert!(
-        !rendered.contains("s3cret-value-77"),
-        "明文密码不得出现在 Debug: {rendered}"
-    );
+    assert!(!rendered.contains("s3cret-value-77"), "明文密码不得出现在 Debug: {rendered}");
 
     let error = TaosConfig::from_toml("schema_version = 1\npassword = \"hunter2\"\n")
         .expect_err("TOML 非空密码必须拒绝");
@@ -373,14 +272,8 @@ fn env_variables_are_honored_and_fail_closed() {
     assert_eq!(config.max_response_bytes, 8192);
     assert_eq!(config.max_query_rows, 99);
     assert_eq!(config.close_timeout, Duration::from_millis(222));
-    assert_eq!(
-        config.hosts,
-        vec!["127.0.0.3".to_owned(), "127.0.0.4".to_owned()]
-    );
-    assert!(
-        !format!("{config:?}").contains("env-secret"),
-        "Debug 必须脱敏"
-    );
+    assert_eq!(config.hosts, vec!["127.0.0.3".to_owned(), "127.0.0.4".to_owned()]);
+    assert!(!format!("{config:?}").contains("env-secret"), "Debug 必须脱敏");
 
     // 非法精度：只报告变量名，不回显取值。
     std::env::set_var(ENV_PRECISION, "fortnight");

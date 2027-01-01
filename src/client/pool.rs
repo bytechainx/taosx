@@ -193,11 +193,9 @@ impl TaosPool {
     /// 获取 in-flight 许可（含 acquire 超时与关闭检查）。
     pub(super) async fn acquire(&self) -> TaosResult<RequestGuard> {
         self.ensure_open()?;
-        let acquired = timeout(
-            self.inner.config.acquire_timeout,
-            Arc::clone(&self.inner.sem).acquire_owned(),
-        )
-        .await;
+        let acquired =
+            timeout(self.inner.config.acquire_timeout, Arc::clone(&self.inner.sem).acquire_owned())
+                .await;
         match acquired {
             Ok(Ok(permit)) => loop {
                 let state = self.inner.state.load(Ordering::Acquire);
@@ -214,10 +212,7 @@ impl TaosPool {
                     .compare_exchange_weak(state, next, Ordering::AcqRel, Ordering::Acquire)
                     .is_ok()
                 {
-                    return Ok(RequestGuard {
-                        _permit: permit,
-                        inner: Arc::clone(&self.inner),
-                    });
+                    return Ok(RequestGuard { _permit: permit, inner: Arc::clone(&self.inner) });
                 }
             },
             Ok(Err(_)) => Err(TaosError::Closed("背压信号量已关闭".to_owned())),

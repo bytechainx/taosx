@@ -28,20 +28,14 @@ impl TaosPool {
     /// 当前生效精度。
     #[must_use]
     pub fn precision(&self) -> TsPrecision {
-        self.inner
-            .precision
-            .read()
-            .map_or(TsPrecision::Ms, |guard| *guard)
+        self.inner.precision.read().map_or(TsPrecision::Ms, |guard| *guard)
     }
 
     /// 池瞬时统计。
     #[must_use]
     pub fn stats(&self) -> TaosPoolStats {
         let state = self.inner.state.load(Ordering::Acquire);
-        TaosPoolStats {
-            in_flight: state & IN_FLIGHT_MASK,
-            closed: state & CLOSED_BIT != 0,
-        }
+        TaosPoolStats { in_flight: state & IN_FLIGHT_MASK, closed: state & CLOSED_BIT != 0 }
     }
 
     /// 进程内有界操作计数快照（含进程级 WS 探测累计）。

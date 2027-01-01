@@ -26,14 +26,7 @@ fn iters() -> u32 {
 
 fn sample_points() -> Vec<TaosPoint> {
     (0..64)
-        .map(|i| {
-            TaosPoint::new(
-                "BTC/USDT",
-                1_700_000_000_000_000_000 + i,
-                "66522.40",
-                "66523.10",
-            )
-        })
+        .map(|i| TaosPoint::new("BTC/USDT", 1_700_000_000_000_000_000 + i, "66522.40", "66523.10"))
         .collect()
 }
 
@@ -43,11 +36,7 @@ fn main() {
 
     // 预热：配置构建 + 校验。
     for _ in 0..n.min(1_000) {
-        let config = TaosConfig::builder()
-            .host("127.0.0.1")
-            .database("ticks")
-            .build()
-            .unwrap();
+        let config = TaosConfig::builder().host("127.0.0.1").database("ticks").build().unwrap();
         config.validate().unwrap();
         black_box(&config);
     }
@@ -59,18 +48,11 @@ fn main() {
 
     let start = Instant::now();
     for i in 0..n {
-        let config = TaosConfig::builder()
-            .host("127.0.0.1")
-            .database("ticks")
-            .build()
-            .unwrap();
+        let config = TaosConfig::builder().host("127.0.0.1").database("ticks").build().unwrap();
         config.validate().unwrap();
         let chunks = build_insert_sql_chunks("ticks", &points, TsPrecision::Ns, 32).unwrap();
         black_box((i, &config, &chunks));
     }
     let elapsed = start.elapsed();
-    println!(
-        "bench_taosx_hot_path: iters={n} total={elapsed:?} per_iter={:?}",
-        elapsed / n
-    );
+    println!("bench_taosx_hot_path: iters={n} total={elapsed:?} per_iter={:?}", elapsed / n);
 }

@@ -71,9 +71,7 @@ pub fn validate_mode(config: &TaosConfig) -> TaosResult<()> {
 pub async fn connect_native_ws(config: &TaosConfig) -> TaosResult<()> {
     validate_mode(config)?;
     if config.transport != TransportMode::NativeWs {
-        return Err(TaosError::Config(
-            "connect_native_ws 要求 TransportMode::NativeWs".to_owned(),
-        ));
+        return Err(TaosError::Config("connect_native_ws 要求 TransportMode::NativeWs".to_owned()));
     }
     let url = build_native_ws_url(config);
     debug!(target: "taosx", %url, "taos native ws connect attempt");
@@ -169,9 +167,7 @@ where
             frame_kind(&other)
         ))),
         Some(Err(error)) => Err(TaosError::Unavailable(format!("ws 读失败: {error}"))),
-        None => Err(TaosError::Unavailable(
-            "ws 响应流已结束：服务端未返回帧".to_owned(),
-        )),
+        None => Err(TaosError::Unavailable("ws 响应流已结束：服务端未返回帧".to_owned())),
     }
 }
 
@@ -218,9 +214,7 @@ fn ensure_code_zero(payload: &str, stage: &str) -> TaosResult<()> {
     if code == 0 {
         return Ok(());
     }
-    Err(TaosError::Unavailable(format!(
-        "ws {stage} 被服务端拒绝: code={code}"
-    )))
+    Err(TaosError::Unavailable(format!("ws {stage} 被服务端拒绝: code={code}")))
 }
 
 /// 严格解析响应帧状态码：只有「明确读到整数 `code`」才返回 `Ok(code)`。
@@ -272,9 +266,7 @@ pub async fn probe_native_tcp(config: &TaosConfig, native_port: u16) -> TaosResu
     let attempt = tokio::net::TcpStream::connect(&address);
     match tokio::time::timeout(config.timeout, attempt).await {
         Ok(Ok(_stream)) => Ok(()),
-        Ok(Err(error)) => Err(TaosError::Unavailable(format!(
-            "native tcp 连接失败: {error}"
-        ))),
+        Ok(Err(error)) => Err(TaosError::Unavailable(format!("native tcp 连接失败: {error}"))),
         Err(_) => Err(TaosError::Timeout(format!("native tcp 超时: {address}"))),
     }
 }
@@ -295,10 +287,7 @@ mod tests {
         assert_eq!(build_native_ws_url(&config), "ws://localhost:6041/rest/ws");
         validate_mode(&config).expect("合法配置必须通过");
 
-        let bad = TaosConfig {
-            max_in_flight: 0,
-            ..config
-        };
+        let bad = TaosConfig { max_in_flight: 0, ..config };
         let error = validate_mode(&bad).expect_err("max_in_flight=0 必须拒绝");
         assert!(matches!(error, TaosError::Config(_)), "{error:?}");
     }
@@ -310,9 +299,7 @@ mod tests {
             timeout: Duration::from_millis(100),
             ..TaosConfig::default()
         };
-        let error = connect_native_ws(&config)
-            .await
-            .expect_err("Rest 模式必须拒绝");
+        let error = connect_native_ws(&config).await.expect_err("Rest 模式必须拒绝");
         assert!(matches!(error, TaosError::Config(_)));
     }
 
@@ -323,17 +310,13 @@ mod tests {
             timeout: Duration::from_millis(100),
             ..TaosConfig::default()
         };
-        let error = exec_sql_ws(&config, "   ")
-            .await
-            .expect_err("空 SQL 必须拒绝");
+        let error = exec_sql_ws(&config, "   ").await.expect_err("空 SQL 必须拒绝");
         assert!(matches!(error, TaosError::Invalid(_)));
     }
 
     #[tokio::test]
     async fn probe_native_tcp_rejects_zero_port() {
-        let error = probe_native_tcp(&TaosConfig::default(), 0)
-            .await
-            .expect_err("0 必须拒绝");
+        let error = probe_native_tcp(&TaosConfig::default(), 0).await.expect_err("0 必须拒绝");
         assert!(matches!(error, TaosError::Invalid(_)));
     }
 
@@ -427,11 +410,9 @@ mod tests {
             frame_payload(Message::Binary(b"{\"code\":0}".to_vec().into())).expect("Binary"),
             r#"{"code":0}"#
         );
-        for control in [
-            Message::Ping(vec![].into()),
-            Message::Pong(vec![].into()),
-            Message::Close(None),
-        ] {
+        for control in
+            [Message::Ping(vec![].into()), Message::Pong(vec![].into()), Message::Close(None)]
+        {
             let error = frame_payload(control).expect_err("控制帧必须失败");
             assert!(
                 matches!(error, TaosError::Unavailable(_)),
@@ -450,15 +431,11 @@ mod tests {
 
     #[tokio::test]
     async fn read_frame_preserves_text_and_binary_bytes() {
-        let bytes = vec![
-            0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 0, 0xff, 42, 0,
-        ];
+        let bytes = vec![0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 0, 0xff, 42, 0];
         let expected_binary = Message::Binary(bytes.clone().into());
         let mut binary_stream =
             futures_util::stream::iter([Ok::<_, WsError>(expected_binary.clone())]);
-        let received = read_frame(&mut binary_stream)
-            .await
-            .expect("原始二进制数据帧");
+        let received = read_frame(&mut binary_stream).await.expect("原始二进制数据帧");
         assert_eq!(received, expected_binary);
         match &received {
             Message::Binary(actual) => assert_eq!(actual.as_ref(), bytes.as_slice()),
@@ -466,10 +443,7 @@ mod tests {
         }
         let error = frame_payload(received).expect_err("仅 JSON 消费阶段拒绝非法 UTF-8");
         assert!(matches!(error, TaosError::Unavailable(_)));
-        assert_eq!(
-            error.to_string(),
-            "远端暂时不可用: ws JSON 响应不是合法 UTF-8"
-        );
+        assert_eq!(error.to_string(), "远端暂时不可用: ws JSON 响应不是合法 UTF-8");
 
         let expected_text = Message::Text(r#"{"code":0,"message":"合成"}"#.into());
         let mut text_stream = futures_util::stream::iter([Ok::<_, WsError>(expected_text.clone())]);
@@ -483,9 +457,7 @@ mod tests {
         let expected_binary = Message::Binary(br#"{"code":0}"#.to_vec().into());
         let mut binary_stream =
             futures_util::stream::iter([Ok::<_, WsError>(expected_binary.clone())]);
-        let received = read_frame(&mut binary_stream)
-            .await
-            .expect("合法 UTF-8 Binary");
+        let received = read_frame(&mut binary_stream).await.expect("合法 UTF-8 Binary");
         assert_eq!(received, expected_binary);
         let payload = frame_payload(received).expect("合法 Binary JSON");
         assert_eq!(payload, r#"{"code":0}"#);
@@ -557,10 +529,7 @@ mod tests {
 
     #[test]
     fn ws_config_links_max_response_bytes() {
-        let config = TaosConfig {
-            max_response_bytes: 1234,
-            ..TaosConfig::default()
-        };
+        let config = TaosConfig { max_response_bytes: 1234, ..TaosConfig::default() };
         let ws = ws_config_from(&config);
         assert_eq!(ws.max_frame_size, Some(1234), "帧上限必须联动配置");
         assert_eq!(ws.max_message_size, Some(1234), "消息上限必须联动配置");

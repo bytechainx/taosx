@@ -108,9 +108,7 @@ pub struct WriteBatcher {
 
 impl std::fmt::Debug for WriteBatcher {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("WriteBatcher")
-            .field("pool", &self.pool)
-            .finish_non_exhaustive()
+        f.debug_struct("WriteBatcher").field("pool", &self.pool).finish_non_exhaustive()
     }
 }
 
@@ -273,9 +271,7 @@ impl WriteBatcher {
         let mut guard = self.inner.lock().await;
         match guard.failed_pending.take() {
             Some(pending) => Ok(pending.points),
-            None => Err(TaosError::Invalid(
-                "WriteBatcher 无 pending 可转移".to_owned(),
-            )),
+            None => Err(TaosError::Invalid("WriteBatcher 无 pending 可转移".to_owned())),
         }
     }
 
@@ -287,9 +283,7 @@ impl WriteBatcher {
     pub async fn ack_pending(&self) -> TaosResult<()> {
         let mut guard = self.inner.lock().await;
         if guard.failed_pending.is_none() {
-            return Err(TaosError::Invalid(
-                "WriteBatcher 无 pending 可确认".to_owned(),
-            ));
+            return Err(TaosError::Invalid("WriteBatcher 无 pending 可确认".to_owned()));
         }
         guard.failed_pending = None;
         Ok(())
@@ -317,11 +311,7 @@ impl WriteBatcher {
             return Ok(BatchWriteReport::default());
         }
         let max_rows = self.pool.config().batch_max_rows;
-        match self
-            .pool
-            .write_batch_chunked_outcome(table, &batch, max_rows)
-            .await
-        {
+        match self.pool.write_batch_chunked_outcome(table, &batch, max_rows).await {
             Ok(report) => {
                 let mut guard = self.inner.lock().await;
                 guard.total_accepted = guard.total_accepted.saturating_add(report.accepted);
@@ -335,9 +325,7 @@ impl WriteBatcher {
                 let mut guard = self.inner.lock().await;
                 guard.total_accepted = guard.total_accepted.saturating_add(partial.report.accepted);
                 guard.total_failed = guard.total_failed.saturating_add(pending_count);
-                guard.failed_pending = Some(FailedPending {
-                    points: unconfirmed,
-                });
+                guard.failed_pending = Some(FailedPending { points: unconfirmed });
                 Err(partial.into())
             }
         }
@@ -353,10 +341,7 @@ fn pending_gate_error() -> TaosError {
 
 /// 由内部状态构造关闭摘要。
 fn close_report_from(inner: &Inner, last_flush: BatchWriteReport) -> BatcherCloseReport {
-    let pending = inner
-        .failed_pending
-        .as_ref()
-        .map_or(0, |pending| pending.points.len());
+    let pending = inner.failed_pending.as_ref().map_or(0, |pending| pending.points.len());
     BatcherCloseReport {
         total_accepted: inner.total_accepted,
         total_failed: inner.total_failed,
@@ -397,10 +382,7 @@ mod tests {
                     "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
                     body.len()
                 );
-                stream
-                    .write_all(response.as_bytes())
-                    .await
-                    .expect("write response");
+                stream.write_all(response.as_bytes()).await.expect("write response");
             }
         });
         port
@@ -452,10 +434,7 @@ mod tests {
         assert_eq!(close_report.accepted, 0);
         assert_eq!(batcher.totals().await, (1, 0));
         assert!(
-            matches!(
-                batcher.push(point("B", 2_000_000)).await,
-                Err(TaosError::Closed(_))
-            ),
+            matches!(batcher.push(point("B", 2_000_000)).await, Err(TaosError::Closed(_))),
             "关闭后 push 必须拒绝"
         );
     }
@@ -471,23 +450,14 @@ mod tests {
         assert!(batcher.has_pending().await);
         assert_eq!(batcher.pending_len().await, 1);
         assert_eq!(batcher.totals().await, (1, 1));
-        assert!(matches!(
-            batcher.push(point("X", 3)).await,
-            Err(TaosError::Unavailable(_))
-        ));
+        assert!(matches!(batcher.push(point("X", 3)).await, Err(TaosError::Unavailable(_))));
 
         let pending = batcher.take_pending().await.expect("转移 pending");
         assert_eq!(pending.len(), 1);
         assert_eq!(pending[0].tag_value, "ETH");
         assert!(!batcher.has_pending().await);
-        assert!(matches!(
-            batcher.take_pending().await,
-            Err(TaosError::Invalid(_))
-        ));
-        batcher
-            .push(point("RESUME", 3_000_000))
-            .await
-            .expect("恢复后可继续写入");
+        assert!(matches!(batcher.take_pending().await, Err(TaosError::Invalid(_))));
+        batcher.push(point("RESUME", 3_000_000)).await.expect("恢复后可继续写入");
     }
 
     #[tokio::test]
@@ -537,28 +507,19 @@ mod tests {
                     "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
                     body.len()
                 );
-                stream
-                    .write_all(response.as_bytes())
-                    .await
-                    .expect("write quick response");
+                stream.write_all(response.as_bytes()).await.expect("write quick response");
             }
             // 最后一个响应：等待 barrier 同步，再等待 go 通知
             let (mut stream, _) = listener.accept().await.expect("accept delayed");
             let mut request = [0u8; 4096];
-            let _ = stream
-                .read(&mut request)
-                .await
-                .expect("read delayed request");
+            let _ = stream.read(&mut request).await.expect("read delayed request");
             ready.wait().await;
             go.notified().await;
             let response = format!(
                 "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{delayed}",
                 delayed.len()
             );
-            stream
-                .write_all(response.as_bytes())
-                .await
-                .expect("write delayed response");
+            stream.write_all(response.as_bytes()).await.expect("write delayed response");
         });
         port
     }
@@ -585,10 +546,7 @@ mod tests {
         let batcher = Arc::new(batcher(pool_with(port, 100)));
 
         // 预推入 INIT 点（不触发刷写：max_rows=100 > 1），使 close() 有数据可刷
-        batcher
-            .push(point("INIT", 1_000_000))
-            .await
-            .expect("init push");
+        batcher.push(point("INIT", 1_000_000)).await.expect("init push");
 
         // 后台 spawn close() — insert 将阻塞在 ready barrier + go 通知处
         let b = Arc::clone(&batcher);
@@ -604,10 +562,8 @@ mod tests {
         go.notify_one();
 
         // 等待 close 完成
-        let _close_report = close_handle
-            .await
-            .expect("close task 不应 panic")
-            .expect("close 应成功（INSERT_OK）");
+        let _close_report =
+            close_handle.await.expect("close task 不应 panic").expect("close 应成功（INSERT_OK）");
 
         // 核心断言：窗口内 push 不得静默丢失
         match push_result {
@@ -645,25 +601,11 @@ mod tests {
                 ..Default::default()
             },
         );
-        batcher
-            .push(point("A", 1_000_000))
-            .await
-            .expect("首次 push 不触发刷写");
-        assert_eq!(
-            batcher.totals().await,
-            (0, 0),
-            "行数与时间窗均未达，不应刷写"
-        );
+        batcher.push(point("A", 1_000_000)).await.expect("首次 push 不触发刷写");
+        assert_eq!(batcher.totals().await, (0, 0), "行数与时间窗均未达，不应刷写");
         tokio::time::sleep(Duration::from_millis(30)).await;
-        batcher
-            .push(point("B", 2_000_000))
-            .await
-            .expect("时间窗触发刷写");
-        assert_eq!(
-            batcher.totals().await,
-            (2, 0),
-            "时间窗到期后 push 必须刷写全部缓冲行"
-        );
+        batcher.push(point("B", 2_000_000)).await.expect("时间窗触发刷写");
+        assert_eq!(batcher.totals().await, (2, 0), "时间窗到期后 push 必须刷写全部缓冲行");
     }
 
     #[tokio::test]
@@ -688,15 +630,9 @@ mod tests {
                 ..Default::default()
             },
         );
-        batcher
-            .push(point("A", 1_000_000))
-            .await
-            .expect("首次 push 触发刷写");
+        batcher.push(point("A", 1_000_000)).await.expect("首次 push 触发刷写");
         assert_eq!(batcher.totals().await, (1, 0));
-        batcher
-            .push(point("B", 2_000_000))
-            .await
-            .expect("第二次 push 触发刷写");
+        batcher.push(point("B", 2_000_000)).await.expect("第二次 push 触发刷写");
         assert_eq!(batcher.totals().await, (2, 0));
     }
 }

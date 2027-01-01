@@ -242,14 +242,8 @@ mod tests {
             "抖动后仍受上限约束"
         );
 
-        let no_jitter = RetryPolicy {
-            jitter_ratio: 0.0,
-            ..policy
-        };
-        assert_eq!(
-            no_jitter.compute_backoff(0, 0.9),
-            Duration::from_millis(100)
-        );
+        let no_jitter = RetryPolicy { jitter_ratio: 0.0, ..policy };
+        assert_eq!(no_jitter.compute_backoff(0, 0.9), Duration::from_millis(100));
     }
 
     #[test]
@@ -317,9 +311,7 @@ mod tests {
 
     #[test]
     fn retryable_delegates_to_error() {
-        assert!(RetryPolicy::is_retryable(&TaosError::Connection(
-            "x".into()
-        )));
+        assert!(RetryPolicy::is_retryable(&TaosError::Connection("x".into())));
         assert!(!RetryPolicy::is_retryable(&TaosError::Config("x".into())));
     }
 }

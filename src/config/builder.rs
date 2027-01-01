@@ -29,9 +29,7 @@ impl TaosConfigBuilder {
     /// 从默认值开始。
     #[must_use]
     pub fn new() -> Self {
-        Self {
-            inner: TaosConfig::default(),
-        }
+        Self { inner: TaosConfig::default() }
     }
 
     /// 从已有配置开始（便于覆盖少量字段）。
@@ -77,10 +75,7 @@ impl TaosConfigBuilder {
 
     /// 设置是否启用 HTTPS / WSS。
     #[must_use]
-    #[expect(
-        clippy::fn_params_excessive_bools,
-        reason = "保持公开构建器接口签名向后兼容"
-    )]
+    #[expect(clippy::fn_params_excessive_bools, reason = "保持公开构建器接口签名向后兼容")]
     pub fn tls(mut self, enabled: bool) -> Self {
         self.inner.tls = enabled;
         self

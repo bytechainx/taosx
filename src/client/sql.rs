@@ -64,9 +64,7 @@ pub(super) fn build_insert_sql_chunks_with_limits(
 ) -> TaosResult<Vec<SqlChunk>> {
     validate_stable_ident(table)?;
     if max_rows == 0 || max_rows > HARD_MAX_BATCH_ROWS {
-        return Err(TaosError::Invalid(format!(
-            "max_rows 必须为 1..={HARD_MAX_BATCH_ROWS}"
-        )));
+        return Err(TaosError::Invalid(format!("max_rows 必须为 1..={HARD_MAX_BATCH_ROWS}")));
     }
     if max_bytes < INSERT_PREFIX.len() || max_bytes > HARD_MAX_BATCH_BYTES {
         return Err(TaosError::Invalid(format!(
@@ -106,9 +104,7 @@ pub(super) fn build_insert_sql_chunks_with_limits(
             .checked_add(row.len())
             .ok_or_else(|| TaosError::Invalid("单行 SQL 字节数溢出".to_owned()))?;
         if row_len > max_bytes {
-            return Err(TaosError::Invalid(format!(
-                "单行 SQL 超过 batch_max_bytes={max_bytes}"
-            )));
+            return Err(TaosError::Invalid(format!("单行 SQL 超过 batch_max_bytes={max_bytes}")));
         }
         if rows > 0 {
             sql.push(' ');
@@ -134,9 +130,7 @@ pub(crate) fn validate_chunk_hint(chunk_hint: usize) -> TaosResult<()> {
 pub(super) fn subtable_name(stable: &str, tag_value: &str) -> TaosResult<String> {
     validate_stable_ident(stable)?;
     if tag_value.len() > MAX_SYMBOL_BYTES {
-        return Err(TaosError::Invalid(format!(
-            "tag 值超过 {MAX_SYMBOL_BYTES} UTF-8 字节"
-        )));
+        return Err(TaosError::Invalid(format!("tag 值超过 {MAX_SYMBOL_BYTES} UTF-8 字节")));
     }
     let mut encoded = String::with_capacity(tag_value.len().saturating_mul(2));
     for byte in tag_value.as_bytes() {
@@ -152,9 +146,7 @@ pub(super) fn subtable_name(stable: &str, tag_value: &str) -> TaosResult<String>
 pub(super) fn validate_stable_ident(name: &str) -> TaosResult<()> {
     validate_ident(name)?;
     if name.len() > MAX_STABLE_NAME_BYTES {
-        return Err(TaosError::Invalid(format!(
-            "stable 名称超过 {MAX_STABLE_NAME_BYTES} 字节"
-        )));
+        return Err(TaosError::Invalid(format!("stable 名称超过 {MAX_STABLE_NAME_BYTES} 字节")));
     }
     Ok(())
 }
@@ -186,10 +178,7 @@ pub(super) fn validate_ident(name: &str) -> TaosResult<()> {
 /// `pub(super)`（=`pub(in crate::client)`）：与 `validate_ident` 对称，对 `client`
 /// 子树（含 `pool`）可见，不构成公开 API 面（R-API-001）。
 pub(super) fn escape_str(value: &str) -> String {
-    value
-        .replace('\\', "\\\\")
-        .replace('\'', "\\'")
-        .replace('\0', "\\0")
+    value.replace('\\', "\\\\").replace('\'', "\\'").replace('\0', "\\0")
 }
 
 /// 纳秒时间戳 → 目标精度数值；不允许静默精度损失。
@@ -235,9 +224,7 @@ pub fn format_metric_insert_sql(point: &TaosMetricPoint) -> TaosResult<String> {
         return Err(TaosError::Invalid("metric_name 不能为空".to_owned()));
     }
     if !point.value.is_finite() {
-        return Err(TaosError::Invalid(
-            "metric value 必须为有限浮点数（禁止 NaN/Inf）".to_owned(),
-        ));
+        return Err(TaosError::Invalid("metric value 必须为有限浮点数（禁止 NaN/Inf）".to_owned()));
     }
     let normalized_value = if point.value == 0.0 { 0.0 } else { point.value };
     let component = escape_metric_literal(&point.component);
@@ -334,19 +321,10 @@ mod tests {
         metric.value = -0.0;
 
         let sql = format_metric_insert_sql(&metric).expect("合法指标必须成功格式化");
-        assert!(
-            !sql.chars().any(char::is_control),
-            "生成的 SQL 不得包含任何原始控制字符: {sql}"
-        );
+        assert!(!sql.chars().any(char::is_control), "生成的 SQL 不得包含任何原始控制字符: {sql}");
         assert!(sql.contains("INSERT INTO `runtime_metrics_worker_1` USING `runtime_metrics`"));
-        assert!(
-            sql.contains(r"TAGS ('comp\'\\1\n', 'src\r\t\0id')"),
-            "{sql}"
-        );
-        assert!(
-            sql.contains(r"VALUES (1700000000123, 'lat\'ency\\ms\n\r\t\0\x07', 0, "),
-            "{sql}"
-        );
+        assert!(sql.contains(r"TAGS ('comp\'\\1\n', 'src\r\t\0id')"), "{sql}");
+        assert!(sql.contains(r"VALUES (1700000000123, 'lat\'ency\\ms\n\r\t\0\x07', 0, "), "{sql}");
         assert!(sql.contains(r"\x1b"), "{sql}");
     }
 
@@ -378,36 +356,21 @@ mod tests {
             let mut metric = sample_metric();
             metric.supertable = bad.to_owned();
             assert!(
-                matches!(
-                    format_metric_insert_sql(&metric),
-                    Err(TaosError::Invalid(_))
-                ),
+                matches!(format_metric_insert_sql(&metric), Err(TaosError::Invalid(_))),
                 "非法 supertable 必须拒绝: {bad}"
             );
             assert!(
-                matches!(
-                    create_runtime_metrics_stable_sql(bad),
-                    Err(TaosError::Invalid(_))
-                ),
+                matches!(create_runtime_metrics_stable_sql(bad), Err(TaosError::Invalid(_))),
                 "建表 SQL 非法 supertable 必须拒绝: {bad}"
             );
         }
 
-        for bad in [
-            "",
-            "1sub",
-            "db.sub",
-            "sub-name",
-            "sub;drop",
-            &"b".repeat(MAX_IDENT_BYTES + 1),
-        ] {
+        for bad in ["", "1sub", "db.sub", "sub-name", "sub;drop", &"b".repeat(MAX_IDENT_BYTES + 1)]
+        {
             let mut metric = sample_metric();
             metric.subtable = bad.to_owned();
             assert!(
-                matches!(
-                    format_metric_insert_sql(&metric),
-                    Err(TaosError::Invalid(_))
-                ),
+                matches!(format_metric_insert_sql(&metric), Err(TaosError::Invalid(_))),
                 "非法 subtable 必须拒绝: {bad}"
             );
         }

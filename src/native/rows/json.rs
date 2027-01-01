@@ -50,10 +50,7 @@ impl JsonOutput {
 impl Write for JsonOutput {
     fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
         if Instant::now() >= self.deadline {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::TimedOut,
-                "JSON 转换超时",
-            ));
+            return Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "JSON 转换超时"));
         }
         if bytes.len() > self.limit.saturating_sub(self.bytes.len()) {
             self.limit_exceeded = true;
@@ -75,12 +72,7 @@ pub(in crate::native) fn encode_result_json(
     limit: usize,
     deadline: Instant,
 ) -> TaosResult<String> {
-    let mut output = JsonOutput {
-        bytes: Vec::new(),
-        limit,
-        deadline,
-        limit_exceeded: false,
-    };
+    let mut output = JsonOutput { bytes: Vec::new(), limit, deadline, limit_exceeded: false };
     output.append(b"{")?;
     for (name, value) in metadata {
         if name == "data" {
@@ -175,10 +167,7 @@ mod tests {
             WsValue::UInt(u64::MAX),
             WsValue::Float(1.5),
             WsValue::Double(-2.25),
-            WsValue::Timestamp {
-                value: i64::MAX,
-                precision: TsPrecision::Ns,
-            },
+            WsValue::Timestamp { value: i64::MAX, precision: TsPrecision::Ns },
             WsValue::Text("中\"\n".into()),
             WsValue::Bytes(vec![0, 128, 255]),
         ]]);
@@ -208,19 +197,11 @@ mod tests {
 
     #[test]
     fn json_output_budget_counts_metadata_escaping_and_bytes() {
-        let metadata = json!({"unknown": "\"\n中"})
-            .as_object()
-            .expect("对象")
-            .clone();
-        let values = result(vec![vec![
-            WsValue::Text("\"\n中".into()),
-            WsValue::Bytes(vec![255, 128, 0]),
-        ]]);
+        let metadata = json!({"unknown": "\"\n中"}).as_object().expect("对象").clone();
+        let values =
+            result(vec![vec![WsValue::Text("\"\n中".into()), WsValue::Bytes(vec![255, 128, 0])]]);
         let full = encode_result_json(&metadata, &values, 4096, deadline()).expect("参考输出");
-        assert_eq!(
-            full,
-            "{\"unknown\":\"\\\"\\n中\",\"data\":[[\"\\\"\\n中\",[255,128,0]]]}"
-        );
+        assert_eq!(full, "{\"unknown\":\"\\\"\\n中\",\"data\":[[\"\\\"\\n中\",[255,128,0]]]}");
         assert_eq!(
             encode_result_json(&metadata, &values, full.len(), deadline()).expect("恰好上限"),
             full
@@ -260,12 +241,7 @@ mod tests {
     #[test]
     fn json_output_checks_expiry_before_writes_and_at_finish() {
         assert!(matches!(
-            encode_result_json(
-                &serde_json::Map::new(),
-                &result(Vec::new()),
-                4096,
-                Instant::now()
-            ),
+            encode_result_json(&serde_json::Map::new(), &result(Vec::new()), 4096, Instant::now()),
             Err(TaosError::Timeout(_))
         ));
         let mut output = JsonOutput {
@@ -293,10 +269,7 @@ mod tests {
         let decoded: serde_json::Value = serde_json::from_str(&body).expect("JSON");
         assert_eq!(decoded["data"], json!([["-98765432109876.543210"]]));
 
-        let invalid = crate::wire::RawDecimal {
-            mantissa: 1,
-            scale: 19,
-        };
+        let invalid = crate::wire::RawDecimal { mantissa: 1, scale: 19 };
         assert!(matches!(
             encode_result_json(
                 &serde_json::Map::new(),

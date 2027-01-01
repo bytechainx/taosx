@@ -155,11 +155,7 @@ impl SeriesQuery {
     /// 构造单表区间读请求。
     #[must_use]
     pub fn new(table: impl Into<String>, start_ns: i64, end_ns: i64) -> Self {
-        Self {
-            table: table.into(),
-            start_ns,
-            end_ns,
-        }
+        Self { table: table.into(), start_ns, end_ns }
     }
 }
 

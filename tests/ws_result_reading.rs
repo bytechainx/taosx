@@ -3,11 +3,7 @@
 //! raw block 的 version=1、flag=0x80000000 采用已独核取值；块内容仍为离线合成样本，不代表 T1 服务端实测。
 //! 返回 String 的 data 数组是本测试要求的本地结果表示，不承诺它是 wire 协议字段。
 
-#![allow(
-    clippy::expect_used,
-    clippy::panic,
-    reason = "集成测试允许使用 expect/panic 快速失败"
-)]
+#![allow(clippy::expect_used, clippy::panic, reason = "集成测试允许使用 expect/panic 快速失败")]
 
 use std::time::Duration;
 
@@ -43,21 +39,15 @@ fn synthetic_int_block(values: &[i32], result_id: u64) -> Vec<u8> {
 
 #[tokio::test]
 async fn original_exec_sql_ws_returns_all_rows_across_two_blocks() {
-    let listener = TcpListener::bind(("127.0.0.1", 0))
-        .await
-        .expect("离线 mock 必须绑定 loopback 随机端口");
+    let listener =
+        TcpListener::bind(("127.0.0.1", 0)).await.expect("离线 mock 必须绑定 loopback 随机端口");
     let port = listener.local_addr().expect("取得随机端口").port();
     let mut mock = tokio::spawn(async move {
         let mut requests = Vec::<Value>::new();
         let outcome = timeout(Duration::from_secs(4), async {
             let (stream, _) = listener.accept().await.map_err(|error| error.to_string())?;
-            let mut socket = accept_async(stream)
-                .await
-                .map_err(|error| error.to_string())?;
-            let blocks = [
-                synthetic_int_block(&[11, 22], 71),
-                synthetic_int_block(&[33], 71),
-            ];
+            let mut socket = accept_async(stream).await.map_err(|error| error.to_string())?;
+            let blocks = [synthetic_int_block(&[11, 22], 71), synthetic_int_block(&[33], 71)];
             let mut block_index = 0_usize;
             while let Some(message) = socket.next().await {
                 let message = message.map_err(|error| error.to_string())?;
@@ -132,10 +122,7 @@ async fn original_exec_sql_ws_returns_all_rows_across_two_blocks() {
                     "free_result" => continue,
                     _ => return Err(format!("未约定的客户端 action：{action}")),
                 };
-                socket
-                    .send(response)
-                    .await
-                    .map_err(|error| error.to_string())?;
+                socket.send(response).await.map_err(|error| error.to_string())?;
             }
             Ok::<(), String>(())
         })
@@ -164,12 +151,9 @@ async fn original_exec_sql_ws_returns_all_rows_across_two_blocks() {
         let _ = mock.await;
         panic!("mock 超时；句柄已收回，此失败不是全部行目标红");
     };
-    mock_outcome
-        .expect("mock 超时不是全部行目标红")
-        .expect("mock 协议或连接失败不是全部行目标红");
-    let body = result
-        .expect("原入口调用超时不是全部行目标红")
-        .expect("原入口应返回可比较的本地结果");
+    mock_outcome.expect("mock 超时不是全部行目标红").expect("mock 协议或连接失败不是全部行目标红");
+    let body =
+        result.expect("原入口调用超时不是全部行目标红").expect("原入口应返回可比较的本地结果");
     let response: Value = serde_json::from_str(&body).expect("本地结果必须是 JSON");
     let actions: Vec<&str> = requests
         .iter()
@@ -177,34 +161,13 @@ async fn original_exec_sql_ws_returns_all_rows_across_two_blocks() {
         .collect();
     assert!(actions.len() >= 2, "原入口必须实际完成连接与查询");
     assert_eq!(&actions[..2], &["conn", "query"]);
-    assert_eq!(
-        requests[1]["args"]["sql"],
-        json!("SELECT synthetic_int FROM synthetic_rows")
-    );
+    assert_eq!(requests[1]["args"]["sql"], json!("SELECT synthetic_int FROM synthetic_rows"));
     assert_eq!(response["code"], json!(0));
     assert_eq!(response["fields_names"], json!(["synthetic_int"]));
     eprintln!("原入口实际 action 轨迹：{actions:?}");
-    assert_eq!(
-        response["data"],
-        json!([[11], [22], [33]]),
-        "原入口必须返回两块的全部三行"
-    );
-    assert_eq!(
-        actions,
-        [
-            "conn",
-            "query",
-            "fetch",
-            "fetch_block",
-            "fetch",
-            "fetch_block",
-            "fetch"
-        ]
-    );
-    assert_eq!(
-        requests[1]["args"]["sql"],
-        json!("SELECT synthetic_int FROM synthetic_rows")
-    );
+    assert_eq!(response["data"], json!([[11], [22], [33]]), "原入口必须返回两块的全部三行");
+    assert_eq!(actions, ["conn", "query", "fetch", "fetch_block", "fetch", "fetch_block", "fetch"]);
+    assert_eq!(requests[1]["args"]["sql"], json!("SELECT synthetic_int FROM synthetic_rows"));
     for request in &requests[2..] {
         assert_eq!(request["args"]["id"], json!(71));
         assert!(request["args"]["req_id"].as_u64().is_some());
